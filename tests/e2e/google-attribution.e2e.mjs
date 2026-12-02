@@ -128,6 +128,9 @@ test('native preferences link withdraws consent and removes attribution cookies'
   await page.screenshot({path:path.join(output,'native-preferences-desktop.png')});
   await page.getByRole('button',{name:'Decline all',exact:true}).first().click();
   await page.waitForFunction(()=>window.Shopify?.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed()&&typeof window.gtag==='undefined');
+  // Withdrawal invalidates this document; the reloaded document clears _gcl_* once its native refusal is read,
+  // which can land just after the SDK reports "loaded". Wait (bounded) for that cleanup, then assert it.
+  await page.waitForFunction(()=>!/(?:^|;\s*)_gcl_/.test(document.cookie));
   assert.equal((await context.cookies(source)).filter(c=>c.name.startsWith('_gcl_')).length,0);
   await page.reload();await nativeReady(page);assert.equal(tagRequests(requests).length,before);
   await addAndCheckout(page);await page.waitForURL(destination+'/**');assert.equal(new URL(page.url()).searchParams.has('_gl'),false);
@@ -282,7 +285,7 @@ test('existing Meta independently honors native grant, withdrawal and resumption
   assert.equal(events('AddToCart').length,1);await page.keyboard.press('Escape');
   await page.evaluate(()=>{document.cookie='_fbp=synthetic; Path=/; Secure';document.cookie='_fbc=synthetic; Path=/; Secure'});
   await page.getByRole('link',{name:'Cookie preferences',exact:true}).click();await page.getByRole('button',{name:'Decline all',exact:true}).first().click();
-  await page.waitForFunction(()=>Shopify.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed()&&typeof fbq==='undefined');
+  await page.waitForFunction(()=>window.Shopify?.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed()&&typeof fbq==='undefined');
   assert.equal(metaRequests().length,1);assert.equal((await context.cookies(source)).filter(c=>/^_fb[pc]$/.test(c.name)).length,0);
   assert.ok(metaCalls.some(c=>c[0]==='consent'&&c[1]==='revoke'));
   const before=metaCalls.length;
@@ -302,7 +305,7 @@ test('withdrawal while Meta vendor script is delayed prevents stale grant and ev
   await page.goto(source+metaOnlyProduct);await grant(page);await gate.arrived;
   const queued=await page.evaluate(()=>window.fbq.queue);assert.ok(queued.some(c=>c[0]==='trackSingle'));
   await page.getByRole('link',{name:'Cookie preferences',exact:true}).click();await page.getByRole('button',{name:'Decline all',exact:true}).first().click();
-  await page.waitForFunction(()=>Shopify.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed()&&typeof fbq==='undefined');
+  await page.waitForFunction(()=>window.Shopify?.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed()&&typeof fbq==='undefined');
   gate.release();await page.waitForTimeout(300);
   assert.equal(metaCalls.length,0,'delayed external loader must not replay old granted events after refusal');
   assert.equal(requests.filter(r=>new URL(r.url).hostname==='connect.facebook.net').length,1,'denied reload must not request the vendor again');
