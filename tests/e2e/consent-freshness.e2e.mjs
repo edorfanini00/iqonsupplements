@@ -88,6 +88,8 @@ test('independent cross-tab native withdrawal must deny resumed page and checkou
   await second.getByRole('button',{name:'Decline all',exact:true}).first().click();
   await second.waitForFunction(()=>window.Shopify?.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed());
   await page.bringToFront();await resume(page);await page.waitForTimeout(500);
+  // Read the resumed document's native answer, not the SDK's transient pre-load default (app treats non-loaded as denied).
+  await nativeReady(page);
   const resumed=await page.evaluate(()=>({marketing:Shopify.customerPrivacy.marketingAllowed(),sale:Shopify.customerPrivacy.saleOfDataAllowed(),status:Shopify.customerPrivacy.consentStatus,google:typeof gtag,meta:typeof fbq}));
   await page.locator('.add-to-bag-row .button:enabled').click();
   const link=page.getByRole('link',{name:/Secure checkout/i});await link.waitFor();
@@ -311,7 +313,7 @@ for(const form of [
   assert.ok(!JSON.stringify(requests).includes('SYNTHETIC_FORM_VALUE'),'typed test data was never transmitted');
   // Real SPA navigation is the safe refresh boundary; no tracking while stale.
   await page.getByRole('link',{name:'IQON home',exact:true}).first().click();await page.waitForURL(source+'/');
-  await page.waitForFunction(()=>!window.__sameFormDocument&&Shopify.customerPrivacy?.consentStatus==='loaded');
+  await page.waitForFunction(()=>!window.__sameFormDocument&&window.Shopify?.customerPrivacy?.consentStatus==='loaded');
   assert.equal(await page.evaluate(()=>Shopify.customerPrivacy.marketingAllowed()),false);
   assert.equal(await page.evaluate(()=>typeof fbq),'undefined');
   fs.writeFileSync(path.join(output,`form-${form.path.replaceAll('/','-')}.json`),JSON.stringify({form:form.path,preserved:true,refreshedAtShoppingBoundary:true,typedDataTransmitted:false},null,2));
