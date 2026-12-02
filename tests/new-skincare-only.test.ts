@@ -39,7 +39,7 @@ test('protected files remain byte-identical except exact hash-pinned approved in
  const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
  const exceptions=json('docs/new-skincare/commerce-preservation-exceptions.json');
  assert.equal(exceptions.base,BASE);
- assert.deepEqual(Object.keys(exceptions.files).sort(),["lib/catalog.ts", "lib/commerce-policy.ts", "lib/product-copy.json", "lib/seo.ts", "lib/shopify.server.ts", "lib/shopify.ts", "lib/skincare-range.json", "lib/skincare-visual-content.ts"]);
+ assert.deepEqual(Object.keys(exceptions.files).sort(),["lib/catalog.ts", "lib/commerce-policy.ts", "lib/google-attribution.ts", "lib/product-copy.json", "lib/seo.ts", "lib/shopify.server.ts", "lib/shopify.ts", "lib/skincare-range.json", "lib/skincare-visual-content.ts"]);
  assert.equal(exceptions.regressionTest,'tests/reserved-skincare-commerce.test.mjs');
  assert(existsSync(exceptions.regressionTest));
  for(const file of exact){

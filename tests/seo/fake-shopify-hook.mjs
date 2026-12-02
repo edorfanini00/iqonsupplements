@@ -15,7 +15,8 @@ const TIERS = [{min: 3, rate: 25, title: "Bundle: Buy 3, save 25%"}, {min: 2, ra
 const product = (handle, title, tag, v, extra = {}) => ({handle, title, description: `${title} synthetic test description.`, productType: "", tags: [tag],
   availableForSale: v.availableForSale, requiresSellingPlan: false, images: {nodes: [{url: `https://cdn.shopify.com/test/${handle}.jpg`, altText: `${title} packaging`}]},
   variants: {pageInfo: {hasNextPage: false}, nodes: [v]}, ...extra});
-const catalog = [
+// Exported only so the attribution hook can add synthetic qualified skincare merchandise for cart lines.
+export const catalog = [
   // One time purchases only; both are bundle eligible.
   product("creatine-monohydrate", "Creatine Monohydrate", "iqon-supplements", variant(1, "39.00"), {productType: "Powder"}),
   product("liver-support", "Liver Support", "iqon-supplements", variant(4, "45.00"), {productType: "Capsules"}),

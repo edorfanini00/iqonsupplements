@@ -42,6 +42,11 @@
       "baselineSha256": "f2ebdddc656b8975fe226aab694b88ba313ec5b3a296845c526bcd61d104f725",
       "candidateSha256": "6c27ed1ea900b52378b64124eb67daf2b226342e330eebe9e60ab8196574778c",
       "reason": "Owner-authorized invoice eight reconciliation: approved-label content, canonical discovery, exact-handle holds and legacy noindex only. Existing assets and supplement/account/affiliate behavior preserved. S8939 conditional purchase activation (reviewed 60f01ad): exact-handle launch exception only for a fresh, exact Storefront qualification (launchQualified/stockLimit type, qualified-line cart allowance, listed-product/Offer only when qualified); held and legacy defaults unchanged. Regression: tests/skincare-launch-commerce.test.mjs."
+    },
+    "lib/google-attribution.ts": {
+      "baselineSha256": "c979a8ddcbd2b1f8a920b820c7a824ea10c4a64f05c4bacc7947cd3e3f2d7a72",
+      "candidateSha256": "183c9cd6ac67503f6d3bfa9e9b484779e36726dce044f906806603c95d388144",
+      "reason": "Owner decision 2026-12-02 (\"we need the tracking on every product page\"): the Google Ads tag product allowlist becomes any single-segment Shopify-handle product path plus /collections/skincare as a browse path. Consent gating, hash/URL-parameter rules, checkout host and cookie clearing unchanged; covered by tests/google-attribution-routes.test.ts and tests/e2e/google-attribution.e2e.mjs."
     }
   }
 }
