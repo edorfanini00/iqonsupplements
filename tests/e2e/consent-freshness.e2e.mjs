@@ -112,6 +112,9 @@ test('independent attribution storage lifecycle after native withdrawal',{timeou
   const before=await page.evaluate(()=>Object.fromEntries(Object.keys(localStorage).map(k=>[k,localStorage.getItem(k)])));
   await page.getByRole('link',{name:'Cookie preferences',exact:true}).click();await page.getByRole('button',{name:'Decline all',exact:true}).first().click();
   await page.waitForFunction(()=>window.Shopify?.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed()&&typeof gtag==='undefined');
+  // Cleanup runs in the reloaded document once its native refusal is read, just after the SDK reports "loaded"
+  // (same pre-existing race on origin/main). Wait, bounded, for it; the assertions below still check the result.
+  await page.waitForFunction(()=>localStorage.getItem('_gcl_ls')===null&&!/(?:^|;\s*)_gcl_/.test(document.cookie));
   const after=await page.evaluate(()=>Object.fromEntries(Object.keys(localStorage).map(k=>[k,localStorage.getItem(k)])));
   await page.goto(source+'/products/creatine-monohydrate');await nativeReady(page);
   await page.getByRole('link',{name:'Cookie preferences',exact:true}).click();await page.getByRole('button',{name:'Accept all',exact:true}).first().click();
@@ -165,9 +168,11 @@ for(const resume of ['focus','pageshow'])test(`missed peer message: ${resume} re
   fs.writeFileSync(path.join(output,`missed-${resume}.json`),JSON.stringify({consent,metaCalls},null,2));
  }finally{await context.close()}
 });
+// Every product path is a Google landing surface; a non-allowlisted parameter keeps this peer Google-free,
+// so this test can still assert that no tab in the context ever requests the tag.
 test('peer withdrawal invalidates a delayed native grant response before it can restore permission',{timeout:30000},async()=>{
  const held=gate();const {page:peer,context,requests,metaCalls}=await open({metaRecorder:true,holdNative:held});try{
-  await peer.goto(source+'/products/gut-health');await grant(peer);
+  await peer.goto(source+'/products/gut-health?utm_source=newsletter');await grant(peer);
   const page=await context.newPage();held.page=page;held.enabled=true;
   // Hold the unmodified native SDK's initial granted backend response in tab A.
   await page.goto(source+'/products/creatine-monohydrate');const oldResponse=await held.arrived;

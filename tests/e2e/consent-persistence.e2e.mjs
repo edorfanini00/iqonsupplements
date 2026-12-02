@@ -125,7 +125,7 @@ test('protected form late native response must not restore grant at next shoppin
   const input=page.locator('input[autocomplete="given-name"]');await input.fill('SYNTHETIC_REVIEW_FORM');
   await page.evaluate(()=>{window.__sameDocument=true;document.addEventListener('iqon:native-consent-invalidated',()=>window.__invalidated=true)});
   await peer.getByRole('link',{name:'Cookie preferences',exact:true}).click();await peer.getByRole('button',{name:'Decline all',exact:true}).first().click();
-  await peer.waitForFunction(()=>Shopify.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed());
+  await peer.waitForFunction(()=>window.Shopify?.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed());
   await page.waitForFunction(()=>window.__invalidated===true);
   const cookiesDenied=await context.cookies(source);const afterDenial=metaCalls.length;held.release();await nativeReady(page);await page.waitForTimeout(200);const cookiesAfterLate=await context.cookies(source);
   assert.equal(await input.inputValue(),'SYNTHETIC_REVIEW_FORM');assert.equal(await page.evaluate(()=>window.__sameDocument),true);
@@ -190,7 +190,7 @@ test('old read completes before peer refusal',{timeout:30000},async()=>{
   await page.evaluate(()=>{window.__sameDocument=true;document.addEventListener('iqon:native-consent-invalidated',()=>window.__invalidated=true)});
   held.release();await nativeReady(page);
   await peer.getByRole('link',{name:'Cookie preferences',exact:true}).click();await peer.getByRole('button',{name:'Decline all',exact:true}).first().click();
-  await peer.waitForFunction(()=>Shopify.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed());
+  await peer.waitForFunction(()=>window.Shopify?.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed());
   await page.waitForFunction(()=>window.__invalidated===true);
   const cookiesDenied=await context.cookies(source);const afterDenial=metaCalls.length;held.release();await nativeReady(page);await page.waitForTimeout(200);const cookiesAfterLate=await context.cookies(source);
   assert.equal(await input.inputValue(),'SYNTHETIC_REVIEW_FORM');assert.equal(await page.evaluate(()=>window.__sameDocument),true);
@@ -223,7 +223,7 @@ test('old read releases with peer refusal response',{timeout:30000},async()=>{
   await page.evaluate(()=>{window.__sameDocument=true;document.addEventListener('iqon:native-consent-invalidated',()=>window.__invalidated=true)});
   await peer.getByRole('link',{name:'Cookie preferences',exact:true}).click();await peer.getByRole('button',{name:'Decline all',exact:true}).first().click();
   await choice.arrived;held.release();await nativeReady(page);choice.release();
-  await peer.waitForFunction(()=>Shopify.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed());
+  await peer.waitForFunction(()=>window.Shopify?.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed());
   await page.waitForFunction(()=>window.__invalidated===true);
   const cookiesDenied=await context.cookies(source);const afterDenial=metaCalls.length;held.release();await nativeReady(page);await page.waitForTimeout(200);const cookiesAfterLate=await context.cookies(source);
   assert.equal(await input.inputValue(),'SYNTHETIC_REVIEW_FORM');assert.equal(await page.evaluate(()=>window.__sameDocument),true);
@@ -289,7 +289,7 @@ test('protected form held native read with missing notification channel',{timeou
   await page.evaluate(()=>{window.__sameDocument=true;document.addEventListener('iqon:native-consent-invalidated',()=>window.__invalidated=true)});
   await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
   await peer.getByRole('link',{name:'Cookie preferences',exact:true}).click();await peer.getByRole('button',{name:'Decline all',exact:true}).first().click();
-  await peer.waitForFunction(()=>Shopify.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed());
+  await peer.waitForFunction(()=>window.Shopify?.customerPrivacy?.consentStatus==='loaded'&&!Shopify.customerPrivacy.marketingAllowed());
   await page.waitForFunction(()=>window.__invalidated===true);
   const cookiesDenied=await context.cookies(source);const afterDenial=metaCalls.length;held.release();await nativeReady(page);await page.waitForTimeout(200);const cookiesAfterLate=await context.cookies(source);
   assert.equal(await input.inputValue(),'SYNTHETIC_REVIEW_FORM');assert.equal(await page.evaluate(()=>window.__sameDocument),true);
