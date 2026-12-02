@@ -1,8 +1,13 @@
 import {nativeConsent,nativeConsentReady,nativeConsentInvalidated,refreshNativeConsent,NATIVE_CONSENT_INVALIDATED} from "./shopify-consent";
 export const ADS_TAG="AW-18501766604";
 export const CHECKOUT_HOST="nr9zd0-t5.myshopify.com";
-// The previously reviewed advertised product allowlist. No new product scope.
-const PRODUCTS=["creatine-monohydrate","hydrolyzed-collagen-peptides","colostrum-powder"];
+// Every single-segment product detail page is an ad landing surface (owner decision 2026-12-02),
+// including products added later. Only a Shopify-handle-shaped segment matches: no nested paths,
+// uppercase, encoded characters or trailing slash. Everything else stays deny-by-default.
+const PRODUCT_PATH=/^\/products\/[a-z0-9][a-z0-9-]{0,127}$/;
+// Clean browsing/review paths: the tag runs here only after a stored click cookie, never with parameters.
+const BROWSE=new Set(["/","/collections/all","/collections/supplements","/collections/skincare","/checkout"]);
+export const isAttributionProductPath=(pathname:string)=>PRODUCT_PATH.test(pathname);
 const IDS=new Set(["gclid","gbraid","wbraid"]);
 const DENIED={ad_storage:"denied",ad_user_data:"denied",analytics_storage:"denied",ad_personalization:"denied"};
 declare global {interface Window {dataLayer?:IArguments[];gtag?:(...args:unknown[])=>void;}}
@@ -12,8 +17,8 @@ let leaving=false;
 let ready:Promise<void>|undefined;
 const google=(...args:unknown[])=>window.gtag?.(...args);
 export function safeAttributionUrl(url:URL){
-  const product=PRODUCTS.some(id=>url.pathname===`/products/${id}`);
-  const browse=["/","/collections/all","/collections/supplements","/checkout"].includes(url.pathname);
+  const product=isAttributionProductPath(url.pathname);
+  const browse=BROWSE.has(url.pathname);
   if(!product&&!browse)return false;
   if(url.hash&&!/^#(main|overview|product-benefits|product-formula|product-routine|ingredient-science|compare|product-questions|reviews)$/.test(url.hash))return false;
   const keys=[...url.searchParams.keys()];if(new Set(keys).size!==keys.length)return false;
@@ -57,7 +62,7 @@ export function syncAttribution(){
   if(!currentSafe()){if(loaded)leave();return;}
   if(loaded)return;
   const here=new URL(location.href);
-  if(!PRODUCTS.some(id=>here.pathname===`/products/${id}`)&&!hasClickCookie())return;
+  if(!isAttributionProductPath(here.pathname)&&!hasClickCookie())return;
   loaded=true;
   window.dataLayer=window.dataLayer||[];
   // gtag consumes Arguments objects, not ordinary arrays.

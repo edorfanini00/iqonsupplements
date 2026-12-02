@@ -27,7 +27,7 @@
     "test:layout": "node --test --test-concurrency=1 tests/e2e/storefront-layout.e2e.mjs",
     "test:seo": "node --import tsx --test tests/seo/seo.test.ts tests/seo/buyer-paths.test.ts tests/seo/store-policies.test.ts && npm run build:vercel && node --test --test-concurrency=1 tests/seo/route-matrix.test.mjs",
     "test:purchase-clarity": "node --test --test-concurrency=1 tests/e2e/purchase-clarity.e2e.mjs",
-    "test:google-attribution": "node --test tests/cart-routes.test.mjs && node --import tsx --test tests/shopify-consent.test.ts tests/meta-pixel.test.ts && npm run build:vercel && node --test tests/e2e/google-attribution.e2e.mjs"
+    "test:google-attribution": "node --test tests/cart-routes.test.mjs && node --import tsx --test tests/shopify-consent.test.ts tests/meta-pixel.test.ts tests/google-attribution-routes.test.ts && npm run build:vercel && node --test tests/e2e/google-attribution.e2e.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.7.0",
