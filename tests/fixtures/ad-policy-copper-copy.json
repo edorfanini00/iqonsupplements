@@ -1,0 +1,56 @@
+{
+  "lib/product-presentation.ts": [
+    [
+      "fact:'GHK-Cu',factLabel:'copper peptide'",
+      "fact:'Copper tripeptide-1',factLabel:'copper peptide'"
+    ]
+  ],
+  "lib/skincare-visual-content.ts": [
+    [
+      "body:\"GHK-Cu with three supporting peptides.\"",
+      "body:\"Copper peptide with three supporting peptides.\""
+    ],
+    [
+      "artLabel:\"Copper tripeptide-1 / GHK-Cu\"",
+      "artLabel:\"Copper tripeptide-1\""
+    ],
+    [
+      "summary:\"GHK-Cu joins three other peptides in a richer moisturizing step.\"",
+      "summary:\"Copper tripeptide-1 joins three other peptides in a richer moisturizing step.\""
+    ]
+  ],
+  "lib/product-copy.json": [
+    [
+      "\"detail\": \"Copper peptide, also called GHK-Cu, joins three other peptides in this cream.",
+      "\"detail\": \"Copper tripeptide-1 joins three other peptides in this cream."
+    ]
+  ],
+  "lib/product-art.ts": [
+    [
+      "\"Finish your routine with comfort.\", \"GHK-Cu\", \"copper peptide, with moisture care.\"",
+      "\"Finish your routine with comfort.\", \"Copper tripeptide-1\", \"copper peptide, with moisture care.\""
+    ]
+  ],
+  "lib/product-story-detail.ts": [
+    [
+      "role:\"GHK-Cu + peptide blend\"",
+      "role:\"Copper tripeptide-1 + peptide blend\""
+    ]
+  ],
+  "lib/product-visuals.ts": [
+    [
+      "fact: { value: \"GHK-Cu\", label: \"copper peptide. Part of a bigger formula.\"",
+      "fact: { value: \"Copper tripeptide-1\", label: \"copper peptide. Part of a bigger formula.\""
+    ],
+    [
+      "body: \"GHK-Cu sits alongside palmitoyl tripeptide-5",
+      "body: \"Copper tripeptide-1 sits alongside palmitoyl tripeptide-5"
+    ]
+  ],
+  "lib/skincare-stories.ts": [
+    [
+      "facts:[{value:\"GHK-Cu\",label:\"Copper peptide\"",
+      "facts:[{value:\"Copper tripeptide-1\",label:\"Copper peptide\""
+    ]
+  ]
+}

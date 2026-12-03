@@ -15,10 +15,13 @@ const ids=['enzyme-gel-cleanser','hyaluronic-serum','peptide-anti-wrinkle-day-cr
 const json=(file:string)=>JSON.parse(readFileSync(file,'utf8'));
 // Reverse only the exact owner-authorized strength disclosure before historical preservation checks.
 const strengthCopy=json('tests/fixtures/retinol-strength-copy.json') as Record<string,[string,string][]>;
+// Exact owner-authorized Google Ads wording change (2 Dec 2026): GHK-Cu becomes "Copper tripeptide-1" / "copper peptide".
+const adPolicyCopy=json('tests/fixtures/ad-policy-copper-copy.json') as Record<string,[string,string][]>;
+for(const [file,pairs] of Object.entries(adPolicyCopy))strengthCopy[file]=[...(strengthCopy[file]||[]),...pairs];
 const beforeStrengthDisclosure=(file:string)=>{
  let text=readFileSync(file,'utf8');
  for(const [before,after] of strengthCopy[file]||[]){
-  assert.equal(text.split(after).length-1,1,`${file}: exact authorized Retinol Rx copy`);
+  assert.equal(text.split(after).length-1,1,`${file}: exact authorized copy (Retinol Rx strength or ad policy wording)`);
   text=text.replace(after,before);
  }
  return Buffer.from(text);
