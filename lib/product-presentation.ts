@@ -76,7 +76,7 @@ export const productPresentation: Record<string, ProductPresentation> = {
     focus:{eyebrow:'THE LIGHTWEIGHT OPTION',title:'Gel care around the eyes.',body:'A dedicated eye step combines peptides with moisture-binding ingredients in a light, cooling format.',layout:'specification',rows:[{label:'TEXTURE',value:'Cooling gel feel',detail:'For those who prefer a light touch around the eye area.'},{label:'PLACEMENT',value:'Around, not in, the eye',detail:'Apply a small amount gently and avoid direct eye contact.'},{label:'ROUTINE',value:'Morning + evening',detail:'Use on clean skin before completing the rest of your routine.'}]}
   },
   'copper-peptide-restore-cream': {
-    kicker:'PEPTIDES + MOISTURE',title:'A cushioned finishing step.',fact:'GHK-Cu',factLabel:'copper peptide',diagram:'pair',labels:['Peptide blend','Shea butter','Moisture-binding humectants'],note:'Also contains retinol and niacinamide. Consider other active steps.',
+    kicker:'PEPTIDES + MOISTURE',title:'A cushioned finishing step.',fact:'Copper tripeptide-1',factLabel:'copper peptide',diagram:'pair',labels:['Peptide blend','Shea butter','Moisture-binding humectants'],note:'Also contains retinol and niacinamide. Consider other active steps.',
     focus:{eyebrow:'TWO SIDES OF MOISTURIZING',title:'Water binding. Emollient comfort.',body:'A cream’s feel comes from more than its headline ingredient. Humectants and emollients play complementary roles.',layout:'compare',rows:[{label:'HUMECTANTS',value:'Glycerin + hyaluronate',detail:'Bind water to support hydration.'},{label:'EMOLLIENT',value:'Shea butter',detail:'Adds richness and softness alongside the peptide blend. The formula also includes retinol.'}]}
   }
 };

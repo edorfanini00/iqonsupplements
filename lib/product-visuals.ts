@@ -181,10 +181,10 @@ export const productVisuals: Record<string, ProductVisual> = {
   "copper-peptide-restore-cream": {
     headline: "Rich moisture. A firmer-looking finish.", lead: "A multi-peptide cream with copper peptide, shea butter and sodium hyaluronate. Comfort for dry-feeling skin, with care for a smoother-looking finish.",
     benefitTitle: "More comfort in your final step.", benefits: ["Rich moisture for dry-feeling skin", "Copper peptide with a peptide blend", "A smoother, firmer-looking finish"],
-    fact: { value: "GHK-Cu", label: "copper peptide. Part of a bigger formula.", body: "A multi-peptide blend with shea butter and humectants. The complete formula also contains retinol." },
+    fact: { value: "Copper tripeptide-1", label: "copper peptide. Part of a bigger formula.", body: "A multi-peptide blend with shea butter and humectants. The complete formula also contains retinol." },
     whyTitle: "Bring comfort back to your routine.", whyBody: "Dry-feeling skin needs a moisturizing step you enjoy using. Shea butter gives this cream richness, humectants bind moisture, and copper peptide joins a wider peptide blend for a smoother, firmer-looking finish.",
     mechanismTitle: "Moisture and peptide care, together.", mechanism: [
-      { title: "Peptide care", body: "GHK-Cu sits alongside palmitoyl tripeptide-5, acetyl hexapeptide-8 and palmitoyl dipeptide-5." },
+      { title: "Peptide care", body: "Copper tripeptide-1 sits alongside palmitoyl tripeptide-5, acetyl hexapeptide-8 and palmitoyl dipeptide-5." },
       { title: "Emollient comfort", body: "Shea butter brings richness and a soft, cushioned feel." },
       { title: "Moisture binding", body: "Glycerin and sodium hyaluronate complement the cream texture." }], ritualTitle: "Finish with comfort. Follow with daytime SPF."
   }

@@ -17,13 +17,13 @@ export const skincareVisualContent: Record<string, SkinVisualContent> = {
     photoLabel:"THE CREAM TEXTURE", ingredientOrder:[0,1,2], routineEyebrow:"YOUR MOISTURIZING STEP", timingIcon:"layers",
     texture:"Illustrative texture study, not the finished formula",
     benefits: [
-      {title:"Multi-peptide care",body:"GHK-Cu with three supporting peptides.",icon:"layers"},
+      {title:"Multi-peptide care",body:"Copper peptide with three supporting peptides.",icon:"layers"},
       {title:"Cushioned moisture",body:"Shea butter adds richness and softness.",icon:"feather"},
       {title:"Hydration, paired",body:"Glycerin and hyaluronate bind water alongside the emollients.",icon:"droplet"},
       {title:"A richer finish",body:"A moisturizing step for dry-feeling skin, after serum.",icon:"face"}
     ],
     ingredients: [
-      {label:"Copper peptide blend",art:"copper-peptide",artLabel:"Copper tripeptide-1 / GHK-Cu",kind:"molecule",summary:"GHK-Cu joins three other peptides in a richer moisturizing step.",tags:["PEPTIDE CARE","FIRMER-LOOKING SKIN"]},
+      {label:"Copper peptide blend",art:"copper-peptide",artLabel:"Copper tripeptide-1",kind:"molecule",summary:"Copper tripeptide-1 joins three other peptides in a richer moisturizing step.",tags:["PEPTIDE CARE","FIRMER-LOOKING SKIN"]},
       {art:"emollient",artLabel:"Emollient care",kind:"emollient",summary:"A rich emollient that softens the feel of skin.",tags:["SOFTNESS","RICHER TEXTURE"]},
       {art:"glycerin",artLabel:"Glycerin",kind:"molecule",summary:"Water-binding ingredients complement the cream’s emollients.",tags:["HUMECTANTS","HYDRATION"]}
     ],
