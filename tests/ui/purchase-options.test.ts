@@ -119,8 +119,8 @@ for(const handle of BUNDLE_ELIGIBLE_HANDLES)it(`${handle}: gallery-first layout 
  expect([...overview.children].map(el=>el.className)).toEqual([
   "product-visual-gallery",
   "purchase-panel purchase-panel-summary",
-  "purchase-panel purchase-panel-buy",
   "purchase-panel purchase-panel-info",
+  "purchase-panel purchase-panel-buy",
   "purchase-panel purchase-panel-details",
  ]);
  // The gallery precedes every purchase control in the rendered DOM, so keyboard order matches.
@@ -133,7 +133,7 @@ for(const handle of BUNDLE_ELIGIBLE_HANDLES)it(`${handle}: gallery-first layout 
  fireEvent.click(addButtons()[0]);
  expect(store.add).toHaveBeenLastCalledWith(handle,2,variant.id);
 });
-it("orders the phone page gallery, name and price, purchase controls, product notes, then details",()=>{
+it("orders the phone page gallery, name and price, product purpose, purchase controls, then details",()=>{
  const {container}=render(React.createElement(ProductPage,{product:creatine}));
  const overview=container.querySelector(".purchase-first #overview")!;
  const gallery=overview.querySelector(".product-visual-gallery")!;
@@ -150,10 +150,10 @@ it("orders the phone page gallery, name and price, purchase controls, product no
  expect(info.querySelector(".product-highlights")).toBeTruthy();
  expect(info.querySelector(".product-essentials")).toBeTruthy();
  expect(details.querySelector(".product-accordion")).toBeTruthy();
- const sequence=[gallery,summary,buy,info,details];
+ const sequence=[gallery,summary,info,buy,details];
  for(let i=1;i<sequence.length;i++)expect(sequence[i-1].compareDocumentPosition(sequence[i])&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
- // Product notes follow the purchase controls, not the title.
- expect(buy.compareDocumentPosition(info.querySelector(".product-summary-description")!)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ // Existing purpose text precedes the offer in DOM/reading order.
+ expect(info.querySelector(".product-summary-description")!.compareDocumentPosition(buy)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 it("does not offer quantity choices for sold-out products or variants",()=>{
  for(const product of [{...creatine,available:false},{...creatine,variants:[{...variant,available:false}]}]){
@@ -177,6 +177,34 @@ it("keeps unapproved future products at full price while providing quantity choi
 // Owner decision 10 Nov 2026: qualified skincare shows its own bundle (Buy 2 save 10%, Buy 3+ save 15%).
 const skincareVariant={id:"gid://shopify/ProductVariant/52052015710503",title:"Default Title",price:99,currency:"USD",available:true};
 const retinol={...products.find(p=>p.id==="retinol-rx")!,available:true,pricePending:false,launchQualified:true,price:99,currency:"USD",variants:[skincareVariant],requiresSellingPlan:false};
+it("keeps existing purpose before offers across all eight audited pages and unavailable states",()=>{
+ for(const id of ["retinol-rx","hydra-c-ferulic-serum","firming-peptide-eye-gel","copper-peptide-restore-cream","colostrum-powder","peptide-anti-wrinkle-day-cream","hydrolyzed-collagen-peptides","creatine-monohydrate"]){
+  for(const available of [true,false]){
+   const product={...products.find(p=>p.id===id)!,launchQualified:true,pricePending:false,available,variants:[{...variant,available}]};
+   const {container}=render(React.createElement(ProductPage,{product}));
+   const overview=container.querySelector('#overview')!;
+   const purpose=overview.querySelector('.product-summary-description')!;
+   const control=overview.querySelector('.product-purchase-choices,.add-to-bag-row,.product-launch-note')!;
+   expect(purpose).toBeTruthy();expect(control).toBeTruthy();
+   expect(overview.querySelectorAll('.product-summary-description')).toHaveLength(1);
+   expect(purpose.compareDocumentPosition(control)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+   cleanup();
+  }
+ }
+});
+it("preserves coming-soon purpose order and the generic product's empty info panel",()=>{
+ store.mode="preview";
+ try{
+  const {container}=render(React.createElement(ProductPage,{product:products.find(p=>p.id==="retinol-rx")!}));
+  const purpose=container.querySelector('.product-summary-description')!;
+  expect(purpose.compareDocumentPosition(container.querySelector('.product-launch-note')!)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByRole('button',{name:'Not available to order yet'}).hasAttribute('disabled')).toBe(true);
+ }finally{cleanup();store.mode="live";}
+ const {container}=render(React.createElement(ProductPage,{product:{...creatine,id:"daily-travel-kit"}}));
+ expect(container.querySelector('.purchase-panel-info')?.textContent).toBe('');
+ expect(container.querySelector('.product-summary-description')).toBeNull();
+ expect(screen.getByRole('radiogroup',{name:'Purchase quantity'})).toBeTruthy();
+});
 it("a qualified skincare product shows the independent skincare bundle at the approved whole-dollar price",async()=>{
  const {container}=render(React.createElement(ProductPage,{product:retinol}));
  expect(container.querySelector(".product-title-row")?.textContent).toMatch(/\$99$/);
