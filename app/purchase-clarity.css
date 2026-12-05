@@ -1,6 +1,6 @@
 /* Product pages show the product first: the gallery leads the page on phones and the purchase
-   panel follows it. The rendered DOM order is gallery → summary → purchase controls → product
-   notes → details, so keyboard order follows the same flow. Desktop keeps its two-column
+   panel follows it. The rendered DOM order is gallery → summary → product
+   notes → purchase controls → details, so keyboard order follows the same flow. Desktop keeps its two-column
    composition, and its existing visual order, by grid placement. */
 .purchase-assurance{list-style:none;margin:14px 0 0;padding:0;display:grid;gap:7px;font-size:12px;line-height:1.55;color:#536168}
 .purchase-assurance li{display:flex;gap:9px;align-items:flex-start;min-width:0}

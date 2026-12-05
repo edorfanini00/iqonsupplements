@@ -18,6 +18,11 @@ const strengthCopy=json('tests/fixtures/retinol-strength-copy.json') as Record<s
 // Exact owner-authorized Google Ads wording change (2 Dec 2026): GHK-Cu becomes "Copper tripeptide-1" / "copper peptide".
 const adPolicyCopy=json('tests/fixtures/ad-policy-copper-copy.json') as Record<string,[string,string][]>;
 for(const [file,pairs] of Object.entries(adPolicyCopy))strengthCopy[file]=[...(strengthCopy[file]||[]),...pairs];
+// Mobile purpose placement changes this comment only; every CSS rule remains frozen.
+strengthCopy['app/purchase-clarity.css']=[[
+ 'gallery → summary → purchase controls → product\n   notes → details',
+ 'gallery → summary → product\n   notes → purchase controls → details',
+]];
 const beforeStrengthDisclosure=(file:string)=>{
  let text=readFileSync(file,'utf8');
  for(const [before,after] of strengthCopy[file]||[]){

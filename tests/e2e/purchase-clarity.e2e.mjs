@@ -63,8 +63,8 @@ for(const width of widths){
     const structure=await page.locator('#overview').evaluate(el=>[...el.children].map(e=>e.className));
     assert.match(structure[0],/product-visual-gallery/);
     assert.match(structure[1],/purchase-panel-summary/);
-    assert.match(structure[2],/purchase-panel-buy/);
-    assert.match(structure[3],/purchase-panel-info/);
+    assert.match(structure[2],/purchase-panel-info/);
+    assert.match(structure[3],/purchase-panel-buy/);
     assert.match(structure[4],/purchase-panel-details/);
     const gallery=await page.locator('.product-visual-gallery').boundingBox();
     const priceBox=await page.locator('.product-title-row>span').boundingBox();
@@ -73,7 +73,9 @@ for(const width of widths){
     if(width<761){
      assert.ok(gallery.y<priceBox.y,'phone gallery precedes the price');
      assert.ok(priceBox.y<cta.y,'phone price precedes the purchase action');
-     assert.ok(cta.y+cta.height<=notes.y,'phone purchase action precedes the product notes');
+     const choices=await page.locator('.product-purchase-choices').boundingBox();
+     assert.ok(priceBox.y+priceBox.height<=notes.y,'phone title and price precede purpose');
+     assert.ok(notes.y+notes.height<=choices.y,'phone purpose precedes bundle choices');
     }else{
      assert.ok(gallery.x<cta.x,'desktop keeps gallery on left');
      assert.ok(notes.y<cta.y,'desktop keeps the product notes above the purchase action');
