@@ -8,10 +8,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright-core';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
+const root = process.env.PURPOSE_ROOT || fileURLToPath(new URL('../..', import.meta.url));
 const out = process.env.PURPOSE_EVIDENCE;
 assert.ok(out, 'PURPOSE_EVIDENCE is required');
 const mode = process.env.PURPOSE_MODE || 'candidate';
@@ -29,7 +29,7 @@ test('mobile purpose before offer, natural assets, preserved desktop and shared 
   const server = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), 'start', '-p', String(port), '-H', 'localhost'], {cwd: root, stdio: ['ignore', log, log], env: {
     PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'production', VERCEL_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1',
     SHOPIFY_STORE_DOMAIN: identity.store, SHOPIFY_STOREFRONT_PRIVATE_TOKEN: 'fixture-only',
-    S8939_BLOCK_LOG: path.join(dir, 'blocked.log'), NODE_OPTIONS: `--import ${pathToFileURL(path.join(root, 'tests/e2e/mobile-product-purpose-hook.mjs')).href}`,
+    S8939_BLOCK_LOG: path.join(dir, 'blocked.log'), NODE_OPTIONS: `--import ${new URL('./mobile-product-purpose-hook.mjs', import.meta.url).href}`,
   }});
   t.after(async () => {if (server.exitCode === null) {server.kill('SIGTERM'); await once(server, 'exit');} fs.closeSync(log);});
   for (let i = 0; ; i++) {
@@ -96,10 +96,10 @@ test('mobile purpose before offer, natural assets, preserved desktop and shared 
         for (const s of selectors) assert.deepEqual(snapshot.sections[s].map(x => x.text), before.sections[s].map(x => x.text), `${s}: full text/order preserved`);
         if (width >= 761) assert.deepEqual(snapshot.sections, before.sections, 'exact desktop composition/geometry');
       }
-      await page.screenshot({path: path.join(dir, `${key}-opening.png`)});
-      if (width >= 761 && mode === 'candidate') assert.deepEqual(fs.readFileSync(path.join(dir, `${key}-opening.png`)), fs.readFileSync(path.join(out, 'baseline', `${key}-opening.png`)), 'desktop opening pixels unchanged');
+      await page.screenshot({path: path.join(dir, `${key}-opening.png`), animations: 'disabled'});
+      if (width >= 761 && mode === 'candidate') assert.ok(fs.readFileSync(path.join(dir, `${key}-opening.png`)).equals(fs.readFileSync(path.join(out, 'baseline', `${key}-opening.png`))), 'desktop opening pixels unchanged');
       await page.locator('.product-summary').evaluate(e => window.scrollTo(0, e.getBoundingClientRect().top + scrollY - 145));
-      await page.screenshot({path: path.join(dir, `${key}-purpose.png`)});
+      await page.screenshot({path: path.join(dir, `${key}-purpose.png`), animations: 'disabled'});
       if (width === 390 && ['retinol-rx', 'hydra-c-ferulic-serum', 'colostrum-powder'].includes(handle)) {
         // Actual sequential Tab events through imported gallery controls. No gallery mock,
         // positive tabindex or programmatic jumps between gallery/purchase controls.
