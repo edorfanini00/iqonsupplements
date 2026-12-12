@@ -437,7 +437,7 @@ for (const device of VIEWPORTS) {
         if (!Number.isNaN(width)) assert.equal(width, c.w, `${c.url}: srcset descriptor ${c.w}w`);
       }
     }
-    if (device.isMobile) assert.match(hero.src, /iqon-coastal-mobile-v32-750w\.webp$/, "phones receive the 750px mobile hero");
+    if (device.isMobile) assert.match(hero.src, /iqon-coastal-mobile-v40-750w\.webp$/, "phones receive the 750px mobile hero");
     await close();
   });
 }

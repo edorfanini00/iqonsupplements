@@ -4,7 +4,7 @@ import type { Product } from "@/lib/catalog";
 import { localSrcSet, shopifySrcSet } from "@/lib/responsive-images";
 import { skincareHeroEyebrow, type SkincareAvailability } from "@/lib/skincare-copy";
 
-const MOBILE_HERO = "/images/editorial/iqon-coastal-mobile-v32.webp";
+const MOBILE_HERO = "/images/editorial/iqon-coastal-mobile-v40.webp";
 // The mobile frame is inset 8px and 660px tall; below 388px the portrait photograph is cropped by
 // its height, so it still needs 372px of width.
 const MOBILE_HERO_SIZES = "(max-width:388px) 372px, calc(100vw - 16px)";
@@ -13,9 +13,9 @@ const MOBILE_HERO_SIZES = "(max-width:388px) 372px, calc(100vw - 16px)";
 export function CampaignHero({ skincare = false, featured, skincareState = "held" }: { skincare?: boolean; featured?: Product; skincareState?: SkincareAvailability }) {
   return <section className={`campaign-hero ${skincare ? "campaign-hero-skin" : ""}`}>
     <picture className="campaign-image">{!skincare&&<source media="(max-width:760px)" srcSet={localSrcSet(MOBILE_HERO)} sizes={MOBILE_HERO_SIZES}/>}<img
-      src={skincare ? "/images/editorial/iqon-skincare-hero-v30.webp" : "/images/editorial/iqon-coastal-hero-v32.webp"}
-      alt={skincare ? "Close-up portrait with natural skin texture against a blue-grey background" : "A shared moment beside the ocean after a run"}
-      width={skincare ? 3840 : 1672} height={skincare ? 2160 : 941} fetchPriority="high" />
+      src={skincare ? "/images/editorial/iqon-skincare-hero-v30.webp" : "/images/editorial/iqon-coastal-hero-v40.webp"}
+      alt={skincare ? "Close-up portrait with natural skin texture against a blue-grey background" : "A couple walking barefoot along a bright, open beach"}
+      width={skincare ? 3840 : 2400} height={skincare ? 2160 : 1350} fetchPriority="high" />
     </picture>
     <div className="campaign-copy">
       <p className="eyebrow">{skincare ? skincareHeroEyebrow(skincareState) : "IQON / DAILY ESSENTIALS"}</p>
