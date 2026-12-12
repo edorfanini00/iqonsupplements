@@ -11,9 +11,13 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent / "public"
 # Keep in sync with lib/responsive-images.ts.
-QUALITY = {"/images/editorial/iqon-coastal-mobile-v32.webp": 86}  # the LCP photograph; others use 82
+QUALITY = {  # the LCP photographs; others use 82
+    "/images/editorial/iqon-ritual-mobile-v34.webp": 86,
+    "/images/editorial/iqon-ritual-hero-v34.webp": 84,
+}
 VARIANTS = {
-    "/images/editorial/iqon-coastal-mobile-v32.webp": [640, 750],
+    "/images/editorial/iqon-ritual-mobile-v34.webp": [640, 750],
+    "/images/editorial/iqon-ritual-hero-v34.webp": [1280, 1920],
     "/images/editorial/supplement-campaign-mobile-v12.webp": [750],
     "/images/editorial/news-reading-labels-iqon-v11.webp": [480, 768],
     "/images/editorial/daily-water-v24.webp": [480, 768],
