@@ -437,7 +437,8 @@ for (const device of VIEWPORTS) {
         if (!Number.isNaN(width)) assert.equal(width, c.w, `${c.url}: srcset descriptor ${c.w}w`);
       }
     }
-    if (device.isMobile) assert.match(hero.src, /iqon-coastal-mobile-v32-750w\.webp$/, "phones receive the 750px mobile hero");
+    if (device.isMobile) assert.match(hero.src, /\/images\/editorial\/iqon-ritual-mobile-v34-750w\.webp$/, "phones receive the 750px native portrait hero");
+    else assert.match(hero.src, /\/images\/editorial\/iqon-ritual-hero-v34-1920w\.webp$/, "1440px desktop receives the 1920px landscape hero");
     await close();
   });
 }

@@ -4,7 +4,8 @@
  * receive exactly the image they did before; only smaller screens get a downscaled copy.
  */
 const LOCAL_VARIANTS: Record<string, {width: number; widths: number[]}> = {
-  "/images/editorial/iqon-coastal-mobile-v32.webp": {width: 941, widths: [640, 750]},
+  "/images/editorial/iqon-ritual-mobile-v34.webp": {width: 1080, widths: [640, 750]},
+  "/images/editorial/iqon-ritual-hero-v34.webp": {width: 2560, widths: [1280, 1920]},
   "/images/editorial/supplement-campaign-mobile-v12.webp": {width: 1086, widths: [750]},
   "/images/editorial/news-reading-labels-iqon-v11.webp": {width: 1536, widths: [480, 768]},
   "/images/editorial/daily-water-v24.webp": {width: 1536, widths: [480, 768]},
