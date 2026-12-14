@@ -58,7 +58,10 @@ test("comparisons preserve supplement prices while skincare stays unpriced and c
     assert.equal(comparison[0].id, product.id);
     assert.equal(new Set(comparison.map(item => item.id)).size, comparison.length);
     const html=render(ProductStory, { product, products: live });
-    if(product.category==='skincare'){
+    if(product.id==='retinol-rx'){
+      assert.deepEqual(comparison,[product], 'Retinol Rx has no confirmed companion');
+      assert.doesNotMatch(html,/id="compare"|href="#compare"/);
+    }else if(product.category==='skincare'){
       assert.ok(comparison.every(item=>item.pricePending&&item.price===0&&!item.available));
       assert.ok(!comparison.some(item=>['hydrating-tonic','anti-aging-cleanser-with-peptides'].includes(item.id)));
       assert.doesNotMatch(html,/91\.25/);assert.match(html,/Coming soon/);
