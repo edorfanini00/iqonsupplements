@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { stripReviewTokenFromUrl } from "../../strip-token";
 
 async function postUnsubscribe(token: string): Promise<boolean> {
   try {
@@ -15,29 +16,20 @@ async function postUnsubscribe(token: string): Promise<boolean> {
   }
 }
 
-export function UnsubscribeClientConfirm({
-  token,
-  initiallyConfirmed,
-}: {
-  token: string;
-  initiallyConfirmed: boolean;
-}) {
-  const [status, setStatus] = useState<"confirmed" | "working" | "error">(
-    initiallyConfirmed ? "confirmed" : "working",
-  );
+/**
+ * Explicit confirmation step. Nothing is submitted on render or mount, so a link scanner
+ * that loads the page (even with JavaScript) never unsubscribes the customer.
+ */
+export function UnsubscribeClientConfirm({ token, headingId }: { token: string; headingId: string }) {
+  const [status, setStatus] = useState<"idle" | "working" | "confirmed" | "error">("idle");
 
   useEffect(() => {
-    if (initiallyConfirmed) return;
-    let cancelled = false;
-    void postUnsubscribe(token).then((ok) => {
-      if (!cancelled) setStatus(ok ? "confirmed" : "error");
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [initiallyConfirmed, token]);
+    stripReviewTokenFromUrl();
+  }, []);
 
-  async function handleRetry() {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (status === "working") return;
     setStatus("working");
     const ok = await postUnsubscribe(token);
     setStatus(ok ? "confirmed" : "error");
@@ -45,26 +37,32 @@ export function UnsubscribeClientConfirm({
 
   if (status === "confirmed") {
     return (
-      <p className="review-thankyou-copy">
-        You are unsubscribed from future IQON review emails. Order and shipping confirmations for purchases you place will still arrive as normal.
-      </p>
+      <>
+        <h1 id={headingId}>Review email preferences updated.</h1>
+        <p className="review-thankyou-copy">
+          You are unsubscribed from future IQON review emails. Order and shipping confirmations for purchases you place will still arrive as normal.
+        </p>
+      </>
     );
   }
 
-  if (status === "working") {
-    return <p className="review-thankyou-copy">Updating your email preferences...</p>;
-  }
-
   return (
-    <div>
+    <>
+      <h1 id={headingId}>Stop review emails?</h1>
       <p className="review-thankyou-copy">
-        We could not update your preference automatically right now. Tap below to confirm in one click.
+        {status === "error"
+          ? "We could not update your preference right now. Please try again, or reply to any IQON email and our care team will take care of it."
+          : "Confirm below and we will stop sending you emails that ask for a product review. Order and shipping confirmations are not affected."}
       </p>
-      <div className="review-thankyou-actions">
-        <button type="button" className="button button-dark" onClick={handleRetry}>
-          Confirm unsubscribe
-        </button>
-      </div>
-    </div>
+      {/* Without JavaScript the form still posts the token to the same endpoint. */}
+      <form method="post" action="/api/reviews/unsubscribe" onSubmit={handleSubmit}>
+        <input type="hidden" name="token" value={token} />
+        <div className="review-thankyou-actions">
+          <button type="submit" className="button button-dark" disabled={status === "working"}>
+            {status === "working" ? "Updating..." : "Confirm unsubscribe"}
+          </button>
+        </div>
+      </form>
+    </>
   );
 }

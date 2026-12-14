@@ -1,4 +1,5 @@
 import { isDatabaseConfigured } from "../db/database";
+import { readLimitedBody } from "../orders/webhooks/handler";
 import { prisma } from "../db/prisma";
 import { reviewTokenSecret, type Env } from "./config";
 import { prismaReviewDataStore, type ReviewDataStore } from "./store";
@@ -17,31 +18,36 @@ export interface UnsubscribeHandlerDeps {
   now?: () => number;
 }
 
-async function readTokenFromRequest(request: Request): Promise<string> {
+export const UNSUBSCRIBE_MAX_BODY_BYTES = 8192;
+const UNSUBSCRIBE_READ_DEADLINE_MS = 1_500;
+
+type TokenRead = { ok: true; token: string } | { ok: false; status: 408 | 413 };
+
+async function readTokenFromRequest(request: Request): Promise<TokenRead> {
   const url = new URL(request.url);
   const queryToken = url.searchParams.get("token")?.trim();
-  if (queryToken) return queryToken;
+  if (queryToken) return { ok: true, token: queryToken };
 
   const contentType = request.headers.get("content-type") ?? "";
-  if (/application\/json/i.test(contentType)) {
-    const raw = await request.text().catch(() => "");
-    if (raw.length <= 8192) {
-      try {
-        const parsed = JSON.parse(raw) as { token?: unknown };
-        if (typeof parsed?.token === "string") return parsed.token.trim();
-      } catch {
-        // ignore invalid body
-      }
+  const isJson = /application\/json/i.test(contentType);
+  const isForm = /application\/x-www-form-urlencoded/i.test(contentType);
+  if (!isJson && !isForm) return { ok: true, token: "" };
+
+  // Bounded read: never buffer more than 8 KB or wait longer than 1.5 s for a body.
+  const read = await readLimitedBody(request, UNSUBSCRIBE_MAX_BODY_BYTES, UNSUBSCRIBE_READ_DEADLINE_MS);
+  if (!read.ok) return { ok: false, status: read.status === 413 ? 413 : 408 };
+  const raw = read.body.toString("utf8");
+
+  if (isJson) {
+    try {
+      const parsed = JSON.parse(raw) as { token?: unknown };
+      if (typeof parsed?.token === "string") return { ok: true, token: parsed.token.trim() };
+    } catch {
+      // ignore invalid body
     }
-  } else if (/application\/x-www-form-urlencoded/i.test(contentType)) {
-    const raw = await request.text().catch(() => "");
-    if (raw.length <= 8192) {
-      const params = new URLSearchParams(raw);
-      const t = params.get("token")?.trim();
-      if (t) return t;
-    }
+    return { ok: true, token: "" };
   }
-  return "";
+  return { ok: true, token: new URLSearchParams(raw).get("token")?.trim() ?? "" };
 }
 
 export async function handleUnsubscribePost(
@@ -64,8 +70,14 @@ export async function handleUnsubscribePost(
     );
   }
 
-  const token = await readTokenFromRequest(request);
-  const verified = verifyUnsubscribeToken(token, secret, (deps.now ?? Date.now)());
+  const read = await readTokenFromRequest(request);
+  if (!read.ok) {
+    return Response.json(
+      { ok: false, error: read.status === 413 ? "Request too large." : "Request timed out." },
+      { status: read.status, headers: HEADERS },
+    );
+  }
+  const verified = verifyUnsubscribeToken(read.token, secret, (deps.now ?? Date.now)());
   if (!verified.ok) {
     return Response.json(
       { ok: false, error: "Invalid or expired unsubscribe link." },

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowRight, ArrowUpRight, Check, Star } from "lucide-react";
+import { stripReviewTokenFromUrl } from "../strip-token";
 import {
   REVIEW_MAX_BODY_CHARS,
   REVIEW_MAX_DISPLAY_NAME_CHARS,
@@ -100,6 +101,11 @@ export function ReviewCollectionFlow({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const thankYouHeadingRef = useRef<HTMLHeadingElement>(null);
   const didSubmitTransition = useRef<boolean>(false);
+
+  // The token is held in props from here on; remove it (and ?product/&rating) from the URL.
+  useEffect(() => {
+    stripReviewTokenFromUrl();
+  }, []);
 
   useEffect(() => {
     if (viewMode === "thankyou" && didSubmitTransition.current) {

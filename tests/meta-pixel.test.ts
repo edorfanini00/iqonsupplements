@@ -37,15 +37,15 @@ test("PageView deduplicates effect replay but tracks route/query changes and bac
   for (const route of ["/", "/", "/collections/all", "/collections/all?q=a", "/"]) trackPageView(route);
   assert.equal(events("PageView").length, 4);
 });
-test("account, affiliates and API routes are excluded, including nested routes", () => {
-  for (const pathname of ["/account", "/account/privacy", "/affiliates", "/affiliates/admin", "/api/cart"]) {
+test("account, affiliates, API and tokenized review routes are excluded, including nested routes", () => {
+  for (const pathname of ["/account", "/account/privacy", "/affiliates", "/affiliates/admin", "/api/cart", "/review", "/review/v1.signed-token", "/review/unsubscribe/v1.signed-token"]) {
     assert.equal(isStorefrontPath(pathname), false);
     browser.location.pathname = pathname;
     assert.equal(initializePixel(), false);
     trackPageView(pathname); trackViewContent(product); trackCartAddition([line()], product.variantId, 1);
   }
   assert.equal(calls.filter(call => call[0] === "trackSingle").length, 0);
-  for (const pathname of ["/", "/products/creatine", "/collections/all", "/checkout"]) assert.equal(isStorefrontPath(pathname), true);
+  for (const pathname of ["/", "/products/creatine", "/collections/all", "/checkout", "/reviews"]) assert.equal(isStorefrontPath(pathname), true);
 });
 test("product payload uses numeric catalog variant IDs, USD and total value", () => {
   assert.deepEqual(productPayload({...product, quantity: 2}), {
