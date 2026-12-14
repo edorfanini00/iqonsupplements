@@ -136,7 +136,21 @@ test('Retinol Rx buying path at 402 and 1440', {timeout: 240000}, async t => {
       assert.doesNotMatch(mainText, DASHES, 'no em or en dashes in customer copy');
       assert.doesNotMatch(mainText, /illustrative|for illustration/i);
       assert.doesNotMatch(mainText, /no customer reviews/i);
-      await shot('full-page', {fullPage: true});
+      if (shots) {
+        // Warm lazy assets through ordinary scrolling, then capture at CSS resolution so
+        // a long phone page does not exceed Chromium's high-DPR image limits.
+        const pageHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+        for (let y = 0; y < pageHeight; y += height) {
+          await page.evaluate(y => scrollTo(0, y), y);
+          await page.waitForTimeout(80);
+        }
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          await Promise.all([...document.images].filter(img => img.complete).map(img => img.decode().catch(() => {})));
+          scrollTo(0, 0);
+        });
+      }
+      await shot('full-page', {fullPage: true, scale: 'css'});
 
       // 4. Ingredients and full INCI in one tap.
       const trigger = page.locator('.product-accordion [data-slot="accordion-trigger"]', {hasText: 'Ingredients & formulation'});
