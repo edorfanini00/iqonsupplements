@@ -4,7 +4,7 @@ import { trackViewContent } from "@/lib/meta-pixel";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, RotateCcw, Truck } from "lucide-react";
 import { ProductBundleOptions } from "./product-bundle-options";
-import { bundleEstimate, bundleFamily } from "@/lib/bundle-offer";
+import { bundleEstimate, bundleFamily, defaultBundleQuantity } from "@/lib/bundle-offer";
 import { SHIPPING_NOTE, isComingSoon, isOrderable } from "@/lib/commerce-policy";
 import { Accordion, AccordionItem, AccordionTrigger, AccordionContent } from "@/components/ui/accordion";
 import { ProductGallery } from "./product-gallery";
@@ -42,7 +42,7 @@ export function ProductPage({product:p,designPreview=false,reviews}:{product:Pro
  const content=productContent[p.id];
  const [variantId,setVariantId]=useState(p.variants?.find(v=>v.available)?.id||p.variants?.[0]?.id||"");
  const variant=p.variants?.find(v=>v.id===variantId);
- const [quantity,setQuantity]=useState(1);
+ const [quantity,setQuantity]=useState(()=>defaultBundleQuantity(p.id,p.category));
  const available=!comingSoon&&p.available!==false&&variant?.available!==false&&!p.requiresSellingPlan;
  const supplement=supplementDetails[p.id];
  const price=variant?.price??unitPrice(p);

@@ -222,7 +222,7 @@ test('cart mutation invalidates a prepared link before the next user activation'
   await page.locator('.bag-sheet button[aria-label^="Increase"]').click();
   assert.equal(await page.getByRole('link',{name:/Secure checkout/i}).count(),0);
   release();await page.getByRole('link',{name:/Secure checkout/i}).waitFor();
-  assert.equal(await page.locator('.bag-sheet .quantity span').innerText(),'2');
+  assert.equal(await page.locator('.bag-sheet .quantity span').innerText(),'3');
  }finally{await context.close()}
 });
 test('ordinary SPA browsing keeps attribution on any product; unsafe product URL returns through safe review; keyboard links preserve attribution',async()=>{

@@ -4,7 +4,8 @@ import type { KeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { money } from "@/lib/catalog";
-import { BUNDLE_OFFERS, tierUnitPrice, type BundleFamily } from "@/lib/bundle-offer";
+import { BUNDLE_OFFERS, DEFAULT_BUNDLE_QUANTITY, bundleEstimate, tierUnitPrice, type BundleFamily } from "@/lib/bundle-offer";
+import "./product-bundle-options.css";
 
 function navigateBundle(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
@@ -48,9 +49,21 @@ export function ProductBundleOptions({ quantity, setQuantity, price, currency, b
 }) {
   const { tiers: BUNDLE_TIERS, terms } = BUNDLE_OFFERS[family];
   const options = [
-    {quantity: 1, label: "Buy 1", detail: "One time purchase", unit: price},
-    ...BUNDLE_TIERS.map((tier, i) => ({quantity: tier.minQuantity, label: `Buy ${tier.minQuantity}${i === BUNDLE_TIERS.length - 1 ? "+" : ""}`,
-      detail: bundleEligible ? `Save ${tier.percent}% on each` : "One time purchase", unit: bundleEligible ? tierUnitPrice(price, tier.percent) : price})),
+    {quantity: 1, label: "Buy 1", badge: null as string | null, detail: "One time purchase", unit: price},
+    ...BUNDLE_TIERS.map((tier, i) => {
+      const isTop = i === BUNDLE_TIERS.length - 1;
+      const tierQuantity = isTop ? Math.max(quantity, tier.minQuantity) : tier.minQuantity;
+      const total = bundleEstimate(price, tierQuantity, family).total;
+      return {
+        quantity: tier.minQuantity,
+        label: `Buy ${tier.minQuantity}${isTop ? "+" : ""}`,
+        badge: bundleEligible && tier.minQuantity === DEFAULT_BUNDLE_QUANTITY ? `Save ${tier.percent}%` : null,
+        detail: bundleEligible
+          ? `Save ${tier.percent}% on each · ${money(total, currency)} ${isTop ? `for ${tierQuantity}` : "total"}`
+          : "One time purchase",
+        unit: bundleEligible ? tierUnitPrice(price, tier.percent) : price,
+      };
+    }),
   ];
   const top = options[options.length - 1].quantity;
   const selected = String(Math.min(quantity, top));
@@ -59,7 +72,7 @@ export function ProductBundleOptions({ quantity, setQuantity, price, currency, b
     <RadioGroup className="purchase-options" value={selected} onValueChange={value => setQuantity(Number(value))} aria-label={bundleEligible ? "Bundle quantity" : "Purchase quantity"}>
       {options.map(option => <label key={option.quantity} className={`purchase-option bundle-option ${selected === String(option.quantity) ? "selected" : ""}`}>
         <RadioGroupItem value={String(option.quantity)} onKeyDown={navigateBundle}/>
-        <span><strong>{option.label}</strong><small>{option.detail}</small></span>
+        <span><strong className={option.badge ? "bundle-option-title" : undefined}>{option.label}{option.badge && <> <em className="bundle-option-badge">{option.badge}</em></>}</strong><small>{option.detail}</small></span>
         <b>{money(option.unit, currency)}<small>each</small></b>
       </label>)}
     </RadioGroup>

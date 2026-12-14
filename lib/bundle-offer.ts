@@ -48,6 +48,14 @@ export const isBundleEligible = (handle: string, family: BundleFamily = "supplem
 /** The single bundle family an exact handle belongs to, if any. */
 export const bundleFamily = (handle: string): BundleFamily | undefined => BUNDLE_FAMILIES.find(family => isBundleEligible(handle, family));
 
+export const DEFAULT_BUNDLE_QUANTITY = 2;
+
+/** Bundle-eligible products open with the 2-unit tier preselected; other products default to 1. */
+export function defaultBundleQuantity(handle: string, category?: string): number {
+  const family = bundleFamily(handle);
+  return family && (!category || category === family) ? DEFAULT_BUNDLE_QUANTITY : 1;
+}
+
 /** The best tier of this family reached by this many of its eligible units, if any. */
 export function bundleTier(units: number, family: BundleFamily = "supplements"): BundleTier | undefined {
   return [...BUNDLE_OFFERS[family].tiers].reverse().find(tier => units >= tier.minQuantity);
