@@ -16,7 +16,8 @@ declare global {
 }
 
 export function isStorefrontPath(pathname: string) {
-  return !/^\/(account|affiliates|api)(\/|$)/.test(pathname);
+  // /review pages carry a signed review/unsubscribe token in the URL: never send them to Meta.
+  return !/^\/(account|affiliates|api|review)(\/|$)/.test(pathname);
 }
 export function pixelAllowed() {
   const consent=nativeConsent();

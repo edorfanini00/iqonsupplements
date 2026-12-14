@@ -26,7 +26,12 @@ import { randomUUID } from "node:crypto";
 import type { PrismaClient } from "@prisma/client";
 import type { OrderSnapshot } from "../emails/types";
 
-export type EmailKind = "order_confirmation" | "shipping_confirmation";
+export type EmailKind =
+  | "order_confirmation"
+  | "shipping_confirmation"
+  | "review_request"
+  | "review_reminder"
+  | "review_backfill";
 export type EmailStatus = "sending" | "sent" | "failed" | "skipped" | "sent_unconfirmed";
 export const TERMINAL_STATUSES: readonly EmailStatus[] = ["sent", "skipped", "sent_unconfirmed"];
 

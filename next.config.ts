@@ -24,6 +24,8 @@ const nextConfig: NextConfig = {
         const base = path.replace(/\/$/, "");
         return [{source: base, headers: noindex("noindex, nofollow")}, {source: `${base}/:path*`, headers: noindex("noindex, nofollow")}];
       }),
+      // Review and unsubscribe links carry a signed bearer token in the path: never send it on as a referrer.
+      ...["/review", "/review/:path*"].map(source => ({source, headers: [{key: "Referrer-Policy", value: "no-referrer"}]})),
     ];
   },
   // The Vercel target checks the application without unrelated Worker tooling.

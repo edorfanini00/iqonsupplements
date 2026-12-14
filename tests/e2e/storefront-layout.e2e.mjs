@@ -392,7 +392,8 @@ for (const device of VIEWPORTS) {
   });
 }
 
-const LOW_CONTRAST_TEXT = [".department-switch a:not(.is-active)", ".skin-community-intro figcaption", ".skin-community-note .eyebrow", ".skin-community-note>p:not(.eyebrow)"];
+// The community reviews block renders only with real published reviews (no placeholder intro).
+const LOW_CONTRAST_TEXT = [".department-switch a:not(.is-active)"];
 
 for (const device of VIEWPORTS) {
   test(`${device.name}px: homepage muted text meets WCAG AA 4.5:1`, async () => {

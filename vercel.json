@@ -3,5 +3,10 @@
   "framework": "nextjs",
   "buildCommand": "npm run build:vercel",
   "outputDirectory": ".next",
-  "crons": []
+  "crons": [
+    {
+      "path": "/api/jobs/review-requests",
+      "schedule": "0 14 * * *"
+    }
+  ]
 }

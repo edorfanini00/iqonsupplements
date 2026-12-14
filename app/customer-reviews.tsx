@@ -17,8 +17,9 @@ function reviewSummary(reviews:CustomerReview[],productId?:string,designPreview=
  return {average,isSample:!!sample,countLabel:`${count}${sample?"+":""} ${count===1?"review":"reviews"}`};
 }
 
-export function ProductReviewLink({productId,designPreview=false}:{productId:string;designPreview?:boolean}) {
- const reviews=customerReviews.filter(review=>review.productId===productId);
+export function ProductReviewLink({productId,designPreview=false,reviews:providedReviews}:{productId:string;designPreview?:boolean;reviews?:CustomerReview[]}) {
+ const source=providedReviews??customerReviews;
+ const reviews=source.filter(review=>review.productId===productId);
  const {average,isSample,countLabel}=reviewSummary(reviews,productId,designPreview);
  if(average===undefined)return null;
  return <a href="#reviews" className="product-review-link">
@@ -28,8 +29,9 @@ export function ProductReviewLink({productId,designPreview=false}:{productId:str
  </a>;
 }
 
-export function CustomerReviews({productId,productName,category,designPreview=false}:{productId?:string;productName?:string;category?:Category;designPreview?:boolean}) {
- const reviews=customerReviews.filter(r=>(!productId||r.productId===productId)&&(!category||products.some(p=>p.id===r.productId&&p.category===category)));
+export function CustomerReviews({productId,productName,category,designPreview=false,reviews:providedReviews}:{productId?:string;productName?:string;category?:Category;designPreview?:boolean;reviews?:CustomerReview[]}) {
+ const source=providedReviews??customerReviews;
+ const reviews=source.filter(r=>(!productId||r.productId===productId)&&(!category||products.some(p=>p.id===r.productId&&p.category===category)));
  const {average,isSample,countLabel}=reviewSummary(reviews,productId,designPreview);
  return <section className="customer-reviews section-pad" id="reviews" aria-labelledby="reviews-heading">
   <div className="section-heading">
@@ -39,9 +41,9 @@ export function CustomerReviews({productId,productName,category,designPreview=fa
     <span className="review-count">{countLabel}</span>
    </div>}
   </div>
-  {average!==undefined&&<p className="review-average">{average.toFixed(1)} / 5{!isSample&&<span>From {reviews.length} customer reviews</span>}</p>}
+  {average!==undefined&&<p className="review-average">{average.toFixed(1)} / 5{!isSample&&<span>From {reviews.length} customer {reviews.length===1?"review":"reviews"}</span>}</p>}
   {reviews.length>0?<div className="review-grid">{reviews.map(review=><article key={review.id}>
-   <RatingStars rating={review.rating}/><h3>{review.title}</h3><p>{review.text}</p>
+   <RatingStars rating={review.rating}/>{review.title?<h3>{review.title}</h3>:null}<p>{review.text}</p>
    <footer><span>{review.author}{review.verifiedPurchase&&<small>Verified purchase</small>}</span><time dateTime={review.date}>{new Date(review.date).toLocaleDateString("en-US",{month:"short",year:"numeric",timeZone:"UTC"})}</time></footer>
   </article>)}</div>:isSample?<p className="review-preview-note">Customer reviews will appear here after the collection launches.</p>:<div className="reviews-awaiting reviews-empty">
    <p>There are no customer reviews{productName?` for ${productName}`:""} yet.</p>

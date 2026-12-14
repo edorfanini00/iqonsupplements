@@ -100,9 +100,15 @@ test("uses the shared community carousel with supplement-specific content", asyn
   assert.match(preview, /IQON Creatine Monohydrate/);
   assert.match(preview, /Brand copy · not a customer review/);
   assert.doesNotMatch(preview, /Peptide Serum|Barrier Cream|community-serum|community-cream/);
-  const published = renderToStaticMarkup(React.createElement(CommunityReviews, props));
-  assert.match(published, /Every routine/);
-  assert.doesNotMatch(published, /skin-review-stars|Design sample|Verified buyer/);
+  // No published reviews: render nothing at all (no "appear here after launch" placeholder, no fake reviews).
+  const empty = renderToStaticMarkup(React.createElement(CommunityReviews, props));
+  assert.equal(empty, "");
+  const real = { id:"r1", productId:"creatine-monohydrate", rating:4, title:"Mixes cleanly", text:"Dissolves fast in cold water.", author:"Ava M.", date:"2026-12-01", verifiedPurchase:true };
+  const published = renderToStaticMarkup(React.createElement(CommunityReviews, { ...props, reviews:[real] }));
+  assert.match(published, /Real reviews/);
+  assert.match(published, /Mixes cleanly/);
+  assert.match(published, /Ava M\./);
+  assert.doesNotMatch(published, /Design sample|appear here after launch/);
 });
 
 test("keeps product rating samples out of published customer reviews", async () => {

@@ -5,6 +5,7 @@ import { ProductPage } from "../../shop-pages";
 import { isComingSoon } from "@/lib/commerce-policy";
 import { breadcrumbJsonLd, isListedProduct, jsonLdScript, productJsonLd } from "@/lib/seo";
 import { publicPageMetadata } from "@/lib/seo.server";
+import { getPublishedReviews } from "@/lib/reviews/public";
 
 type ProductRouteProps = {params: Promise<{slug: string}>};
 export async function generateMetadata({params}: ProductRouteProps) {
@@ -23,7 +24,7 @@ export async function generateMetadata({params}: ProductRouteProps) {
 
 export default async function ProductRoute({params}: ProductRouteProps) {
   const {slug} = await params;
-  const catalog = await getStoreCatalog();
+  const [catalog, publishedReviews] = await Promise.all([getStoreCatalog(), getPublishedReviews({productId: slug})]);
   const informational = comingSoonSkincareProduct(catalog, slug);
   if (catalog.mode === "unavailable" && !informational && !legacySkincareProduct(slug)) return <main id="main" className="section-pad"><h1>We’ll be back shortly.</h1><p>The collection is temporarily unavailable. Please try again in a moment.</p></main>;
   const legacy = legacySkincareProduct(slug);
@@ -32,8 +33,8 @@ export default async function ProductRoute({params}: ProductRouteProps) {
   const designPreview = !informational && catalog.mode === "preview" && (process.env.VERCEL_ENV === "preview" || process.env.NODE_ENV === "development");
   // Informational pages emit only their visible breadcrumb, never a Product/Offer.
   const structured = informational || isListedProduct(catalog, product) ? [
-    informational ? null : productJsonLd(product, isComingSoon(product) || !!product.pricePending),
+    informational ? null : productJsonLd(product, isComingSoon(product) || !!product.pricePending, publishedReviews),
     breadcrumbJsonLd([{name: "IQON", path: "/"}, {name: product.category, path: `/collections/${product.category}`}, {name: product.name, path: `/products/${product.id}`}]),
   ].filter(item => item !== null) : null;
-  return <>{structured && <script type="application/ld+json" dangerouslySetInnerHTML={{__html: jsonLdScript(structured)}}/>}<ProductPage key={slug} product={product} designPreview={designPreview}/></>;
+  return <>{structured && <script type="application/ld+json" dangerouslySetInnerHTML={{__html: jsonLdScript(structured)}}/>}<ProductPage key={slug} product={product} designPreview={designPreview} reviews={publishedReviews}/></>;
 }
