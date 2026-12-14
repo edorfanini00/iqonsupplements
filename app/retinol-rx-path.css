@@ -1,0 +1,38 @@
+/* Retinol Rx buying path (/products/retinol-rx only). Plain text on the page background:
+   no overlays, no tinted panels behind the opening copy. */
+.retinol-intro{margin:16px 0 0;max-width:52ch}
+.retinol-intro-what{margin:0;font-size:17px;line-height:1.45;letter-spacing:-.2px;color:#1f2d33}
+.retinol-intro-who{margin:8px 0 0;font-size:13.5px;line-height:1.55;color:#4d5c63}
+.retinol-intro-who strong{font-weight:500;color:#26343a}
+
+.retinol-guide{margin:26px 0 8px;border-top:1px solid #d8dfe1;display:grid;gap:0}
+.retinol-kicker{margin:0;font-size:11px;font-weight:500;letter-spacing:1.4px;color:#617777}
+.retinol-start{padding:22px 0 18px}
+.retinol-start h2{margin:8px 0 14px;font-size:22px;line-height:1.2;letter-spacing:-.5px;font-weight:400;color:#1f2d33}
+.retinol-start ol{list-style:none;margin:0;padding:0;display:grid;gap:12px}
+.retinol-start li{display:grid;grid-template-columns:30px 1fr;gap:10px;align-items:start}
+.retinol-start li>span{font-size:12px;line-height:20px;color:#7a8a90;font-variant-numeric:tabular-nums}
+.retinol-start h3{margin:0;font-size:14px;line-height:20px;font-weight:500;color:#26343a}
+.retinol-start li p{margin:2px 0 0;font-size:13px;line-height:1.55;color:#536168}
+.retinol-cautions{padding:18px 0 4px;border-top:1px solid #d8dfe1}
+.retinol-cautions ul{list-style:none;margin:10px 0 0;padding:0;display:grid;gap:9px}
+.retinol-cautions li{position:relative;padding-left:16px;font-size:13px;line-height:1.55;color:#536168}
+.retinol-cautions li:before{content:"";position:absolute;left:0;top:8px;width:6px;height:6px;border-radius:50%;background:#617777}
+.retinol-cautions strong{font-weight:500;color:#26343a}
+
+/* No published compatible pairing (T4 facts): the cross-sell rail renders empty, so hide its frame. */
+.retinol-path .related-products:has(.product-rail:empty){display:none}
+/* No published reviews yet: no empty reviews block, and no section link to it. */
+.retinol-path .customer-reviews:has(.reviews-empty){display:none}
+.retinol-path:has(.customer-reviews .reviews-empty) .pdp-section-nav a[href="#reviews"]{display:none}
+
+@media(max-width:760px){
+ /* Gallery stays first; a narrower card keeps what it is, who it suits and the price on the first screen. */
+ .retinol-path .visual-gallery-item{flex-basis:60%}
+ .retinol-path .visual-gallery-controls{margin-top:8px}
+ .retinol-path .product-visual-gallery{margin-bottom:14px}
+ .retinol-intro{margin-top:-4px}
+ .retinol-intro-what{font-size:16px}
+ .retinol-intro-who{font-size:13px;margin-top:6px}
+ .retinol-guide{margin-top:24px}
+}

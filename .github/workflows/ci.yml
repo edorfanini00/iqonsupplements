@@ -88,15 +88,13 @@ jobs:
       # Runs `test:affiliate-ui`, excluding:
       # - settings-cross-portal.test.ts: non-hermetic relative import of ../../../iqon-health-rate-settings
       # - original-relay-reads.test.ts: pre-existing 501 vs 400/403 drift on main (follow-up)
-      # - bag-recommendation.test.ts: pre-existing first-fetch visitorConsent assertion drift on main (follow-up)
       - name: Affiliate & storefront UI unit tests
         run: |
           npx vitest run \
             --config tests/ui/vitest.config.mjs \
             --testTimeout=15000 \
             --exclude tests/ui/settings-cross-portal.test.ts \
-            --exclude tests/ui/original-relay-reads.test.ts \
-            --exclude tests/ui/bag-recommendation.test.ts
+            --exclude tests/ui/original-relay-reads.test.ts
 
       - name: SEO unit tests
         run: node --import tsx --test tests/seo/*.test.ts

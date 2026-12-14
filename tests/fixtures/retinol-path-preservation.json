@@ -1,0 +1,32 @@
+{
+  "lib/product-copy.json": [
+    [
+      "\"label\": \"Step\",\n        \"value\": \"Treat\"",
+      "\"label\": \"Step\",\n        \"value\": \"Renew\""
+    ]
+  ],
+  "lib/skincare-stories.ts": [
+    [
+      "Consider retinol in other products\u2014including Copper Peptide Restore Cream\u2014before layering.",
+      "Consider retinol in other products, including Copper Peptide Restore Cream, before layering."
+    ]
+  ],
+  "app/store-shell.tsx": [
+    [
+      "",
+      "import { RETINOL_RX_HANDLE, RETINOL_RX_COMPANIONS, stacksWithRetinolRx } from \"@/lib/retinol-rx-path\";\n"
+    ],
+    [
+      "<div className=\"bag-recommend\"><p",
+      "{(!cart.some(i=>i.id===RETINOL_RX_HANDLE)||RETINOL_RX_COMPANIONS.length>0)&&<div className=\"bag-recommend\"><p"
+    ],
+    [
+      "!cart.some(i=>i.id===p.id));",
+      "!cart.some(i=>i.id===p.id)&&!stacksWithRetinolRx(p.id,cart.map(i=>i.id))&&(!cart.some(i=>i.id===RETINOL_RX_HANDLE)||RETINOL_RX_COMPANIONS.includes(p.id)));"
+    ],
+    [
+      "})()}</div><div className=\"bag-summary\">",
+      "})()}</div>}<div className=\"bag-summary\">"
+    ]
+  ]
+}

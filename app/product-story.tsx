@@ -18,10 +18,13 @@ import { newSkincareFor, withComingSoonSkincareCards } from "@/lib/new-skincare"
 import { newSkincareStories } from "@/lib/new-skincare-editorial";
 import { SupplementProductStory } from "./supplement-product-story";
 import { supplementVisualContent } from "@/lib/supplement-visual-content";
+import { RETINOL_RX_HANDLE, retinolRxCompanions } from "@/lib/retinol-rx-path";
 
 export function comparisonFor(product: Product, products: Product[]) {
   if (product.category === "skincare") {
     const active=withComingSoonSkincareCards(products).filter(p=>p.category==="skincare");
+    // Retinol Rx compares only with confirmed compatible steps (none published), never overlapping actives.
+    if (product.id === RETINOL_RX_HANDLE) return [product, ...retinolRxCompanions(active)];
     return [...active.filter(p=>p.id===product.id),...active.filter(p=>p.id!==product.id)].slice(0,3);
   }
   const choices = ["nmn", "resveratrol"].includes(product.id)

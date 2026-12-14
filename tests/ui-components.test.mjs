@@ -120,7 +120,8 @@ test("keeps product rating samples out of published customer reviews", async () 
     const props = { productId:product.id, productName:product.name };
     assert.equal(render(ProductReviewLink, props), "");
     const published = render(CustomerReviews, props);
-    assert.match(published, /No customer ratings yet/);
+    assert.match(published, /Confidence in the details\./);
+    assert.doesNotMatch(published, /No customer ratings yet|There are no customer reviews/);
     assert.doesNotMatch(published, /Sample rating|\d+\+ reviews|Verified purchase/);
   }
   const preview = render(ProductReviewLink, { productId:"creatine-monohydrate", designPreview:true });

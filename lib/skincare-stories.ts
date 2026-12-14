@@ -19,7 +19,7 @@ export const skincareStories:Record<string,SkincareStory> = {
     facts:[{value:"PM",label:"Evening care",detail:"Introduce gradually, as tolerated."},{value:"30 mL",label:"Serum format",detail:"A treatment step before moisturizer."},{value:"SPF 30+",label:"Your daytime partner",detail:"Daily sun protection is part of the routine."}],
     formulaTitle:"Retinol at the center. Support around it.",formulaIntro:"The active ingredient is only part of the story. Delivery, conditioning and moisture each have a place in this formula.",
     perspective:{eyebrow:"UNDERSTAND THE FORMULA",title:"Delivery matters as much as the ingredient.",body:"Encapsulation encloses the retinol within a delivery system. The supporting ingredients have different jobs; they complement the treatment rather than replacing it.",points:[{title:"Inside the delivery system",body:"Retinol is protected from light and oxygen and released gradually."},{title:"Alongside the retinol",body:"Niacinamide, an emollient and a humectant round out the formula."}]},
-    routineIntro:"Start with a simple evening routine. Give your skin time to adjust before increasing frequency.",routineNote:"Avoid during pregnancy or breastfeeding. Consider retinol in other products—including Copper Peptide Restore Cream—before layering. Do not continue through persistent irritation."
+    routineIntro:"Start with a simple evening routine. Give your skin time to adjust before increasing frequency.",routineNote:"Avoid during pregnancy or breastfeeding. Consider retinol in other products, including Copper Peptide Restore Cream, before layering. Do not continue through persistent irritation."
   },
   "hydra-c-ferulic-serum": {
     eyebrow:"BRIGHTNESS + HYDRATION",title:"A brighter outlook for your skin.",

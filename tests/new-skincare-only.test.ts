@@ -13,6 +13,20 @@ const BASE='a4c4b12d8d29608adecfea48609a00db298b7ff7';
 const original=(file:string)=>execFileSync('git',['show',`${BASE}:${file}`],{maxBuffer:64*1024*1024});
 const ids=['enzyme-gel-cleanser','hyaluronic-serum','peptide-anti-wrinkle-day-cream'];
 const json=(file:string)=>JSON.parse(readFileSync(file,'utf8'));
+// T2 authorizes only these exact copy and recommendation changes; no historical pins are relaxed.
+const retinolPathCopy=json('tests/fixtures/retinol-path-preservation.json') as Record<string,[string,string][]>;
+const beforeRetinolPath=(file:string)=>{
+ let text=readFileSync(file,'utf8');
+ for(const [before,after] of retinolPathCopy[file]||[]){
+  assert.equal(text.split(after).length-1,1,`${file}: exact authorized Retinol Rx change`);
+  text=text.replace(after,()=>before);
+ }
+ return text;
+};
+test('authorized Retinol Rx changes preserve every other byte of their protected files',()=>{
+ assert.deepEqual(Object.keys(retinolPathCopy).sort(),['app/store-shell.tsx','lib/product-copy.json','lib/skincare-stories.ts']);
+ for(const file of Object.keys(retinolPathCopy))assert.equal(beforeRetinolPath(file),execFileSync('git',['show',`782a61f:${file}`],{encoding:'utf8'}),file);
+});
 // Reverse only the exact owner-authorized strength disclosure before historical preservation checks.
 const strengthCopy=json('tests/fixtures/retinol-strength-copy.json') as Record<string,[string,string][]>;
 // Exact owner-authorized Google Ads wording change (2 Dec 2026): GHK-Cu becomes "Copper tripeptide-1" / "copper peptide".
@@ -24,7 +38,7 @@ strengthCopy['app/purchase-clarity.css']=[[
  'gallery → summary → product\n   notes → purchase controls → details',
 ]];
 const beforeStrengthDisclosure=(file:string)=>{
- let text=readFileSync(file,'utf8');
+ let text=beforeRetinolPath(file);
  for(const [before,after] of strengthCopy[file]||[]){
   assert.equal(text.split(after).length-1,1,`${file}: exact authorized copy (Retinol Rx strength or ad policy wording)`);
   text=text.replace(after,before);
@@ -54,9 +68,9 @@ test('protected files remain byte-identical except exact hash-pinned approved in
    const exception=exceptions.files[file];
    if(exception){
      assert.equal(hash(original(file)),exception.baselineSha256,`${file}: original input`);
-     assert.equal(hash(strengthCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),exception.candidateSha256,`${file}: exact necessary correction, not a blanket exemption`);
+     assert.equal(hash(strengthCopy[file]||retinolPathCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),exception.candidateSha256,`${file}: exact necessary correction, not a blanket exemption`);
      assert(exception.reason.length>30);
-   }else assert.equal(hash(strengthCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),hash(original(file)),file);
+   }else assert.equal(hash(strengthCopy[file]||retinolPathCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),hash(original(file)),file);
  }
  console.log(`Verified ${exact.length-Object.keys(exceptions.files).length} protected pre-existing files byte-identical and ${Object.keys(exceptions.files).length} exact hash-pinned corrections`);
 });
@@ -71,7 +85,7 @@ test('the shell changes only exact new preview route classification, never exist
  const liveLabelShell=json('tests/fixtures/skincare-live-label-shell.json').replacements as [string,string][];
  assert.equal(liveLabelShell.length,4);
  const withLiveLabel=liveLabelShell.reduce((text,[from,to])=>{assert.equal(text.split(from).length-1,1,`exact authorized shell change: ${from.slice(0,60)}`);return text.replace(from,()=>to);},withBundle);
- assert.equal(readFileSync('app/store-shell.tsx','utf8'),withLiveLabel);
+ assert.equal(beforeRetinolPath('app/store-shell.tsx'),withLiveLabel);
  for(const id of ids){assert.equal(comingSoonSkincareDepartment(`/products/${id}`),'skincare');assert.equal(comingSoonSkincareDepartment(`/products/${id}/extra`),undefined)}
  for(const p of products)assert.equal(comingSoonSkincareDepartment(`/products/${p.id}`),p.category==='skincare'?'skincare':undefined);
  for(const path of ['/','/account','/checkout','/affiliates','/products/unknown'])assert.equal(comingSoonSkincareDepartment(path),undefined);
