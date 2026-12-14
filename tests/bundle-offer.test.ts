@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { BUNDLE_ELIGIBLE_HANDLES, BUNDLE_TIERS, bagSummary, bundleEstimate, bundleNudge, bundleTier, isBundleEligible, tierUnitPrice } from "../lib/bundle-offer";
+import { BUNDLE_ELIGIBLE_HANDLES, BUNDLE_TIERS, DEFAULT_BUNDLE_QUANTITY, SKINCARE_BUNDLE_ELIGIBLE_HANDLES, bagSummary, bundleEstimate, defaultBundleQuantity, bundleNudge, bundleTier, isBundleEligible, tierUnitPrice } from "../lib/bundle-offer";
 import { products } from "../lib/catalog";
+import launchIdentity from "../lib/skincare-launch-identity.json";
 
 test("tiers: 2 units save 10%, 3 or more save 25%, and only the best tier applies", () => {
   assert.equal(bundleTier(0), undefined);
@@ -73,4 +74,32 @@ test("bag summary shows discount rows only when Shopify's own figures reconcile 
   assert.equal(bagSummary({merchandise: 146.91, lineDiscounts, subtotal: 110.18, orderDiscounts, total: 110.18}).showOrderDiscounts, false);
   // Float sums such as 0.1 + 0.2 must not break reconciliation.
   assert.equal(bagSummary({merchandise: 0.3, lineDiscounts: [{title: "a", amount: 0.1}, {title: "b", amount: 0.2}], subtotal: 0, orderDiscounts: [], total: 0}).showLineDiscounts, true);
+});
+
+test("default bundle quantity is 2 across all 11 supplements and 8 skincare handles, and 1 for non-bundle handles", () => {
+  assert.equal(DEFAULT_BUNDLE_QUANTITY, 2);
+  assert.equal(BUNDLE_ELIGIBLE_HANDLES.length, 11);
+  assert.equal(SKINCARE_BUNDLE_ELIGIBLE_HANDLES.length, 8);
+  for (const handle of BUNDLE_ELIGIBLE_HANDLES) {
+    assert.equal(defaultBundleQuantity(handle, "supplements"), 2, handle);
+    assert.equal(defaultBundleQuantity(handle), 2, handle);
+    assert.equal(defaultBundleQuantity(handle, "skincare"), 1, `${handle} mismatched category falls back to 1`);
+    const p = products.find(item => item.id === handle)!;
+    const est = bundleEstimate(p.price, 2, "supplements");
+    assert.equal(est.percent, 10, handle);
+    assert.equal(Math.round(tierUnitPrice(p.price, 10) * 200), Math.round(est.total * 100), `${handle}: 2 * unit == total`);
+  }
+  for (const handle of SKINCARE_BUNDLE_ELIGIBLE_HANDLES) {
+    assert.equal(defaultBundleQuantity(handle, "skincare"), 2, handle);
+    assert.equal(defaultBundleQuantity(handle), 2, handle);
+    assert.equal(defaultBundleQuantity(handle, "supplements"), 1, `${handle} mismatched category falls back to 1`);
+    const price = Number(launchIdentity.products.find(item => item.handle === handle)!.approvedPriceUsd);
+    const est = bundleEstimate(price, 2, "skincare");
+    assert.equal(est.percent, 10, handle);
+    assert.equal(Math.round(tierUnitPrice(price, 10) * 200), Math.round(est.total * 100), `${handle}: 2 * unit == total`);
+  }
+  for (const handle of ["daily-travel-kit", "anti-aging-cleanser-with-peptides", "hydrating-tonic", "colon-gentle-cleanse", ""]) {
+    assert.equal(defaultBundleQuantity(handle, "supplements"), 1, handle);
+    assert.equal(defaultBundleQuantity(handle, "skincare"), 1, handle);
+  }
 });

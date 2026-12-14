@@ -3,8 +3,9 @@ import React from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ProductPage } from "../../app/shop-pages";
-import { products, productPrice } from "../../lib/catalog";
-import { BUNDLE_ELIGIBLE_HANDLES } from "../../lib/bundle-offer";
+import { products, productPrice, money } from "../../lib/catalog";
+import { BUNDLE_ELIGIBLE_HANDLES, SKINCARE_BUNDLE_ELIGIBLE_HANDLES, bundleEstimate, tierUnitPrice } from "../../lib/bundle-offer";
+import launchIdentity from "../../lib/skincare-launch-identity.json";
 import { dailyProductPrice } from "../../app/product-essentials";
 
 const store=vi.hoisted(()=>({add:vi.fn(),products:[] as unknown[],mode:"live",busy:false,ready:true}));
@@ -27,23 +28,40 @@ it("offers no subscription: one time is the only purchase, and the bag never rec
   expect(container.querySelector(".subscription-details,.subscription-option")).toBeNull();
   expect(screen.queryByRole("button",{name:/Add subscription/})).toBeNull();
   fireEvent.click(addButtons()[0]);
-  expect(store.add).toHaveBeenCalledWith(creatine.id,1,variant.id);
+  expect(store.add).toHaveBeenCalledWith(creatine.id,2,variant.id);
   expect(store.add.mock.calls[0]).toHaveLength(3);
 });
 
-it("shows both tiers with real per unit prices; choosing a tier sets the quantity that is added",async()=>{
+it("opens with Buy 2 preselected and visibly marked; 1 unit stays one tap away and 3+ stays available",async()=>{
   const {container}=render(React.createElement(ProductPage,{product:creatine}));
   expect(container.querySelector(".bundle-heading")?.textContent).toContain("Buy 2, save 10% · Buy 3+, save 25%");
   const group=screen.getByRole("radiogroup",{name:"Bundle quantity"});
   const [one,two,three]=["Buy 1","Buy 2","Buy 3+"].map(name=>screen.getByRole("radio",{name:new RegExp(`^${name.replace("+","\\+")}`)}));
   expect(group.contains(one)&&group.contains(three)).toBe(true);
-  expect(one.getAttribute("aria-checked")).toBe("true");
+  expect(one.getAttribute("aria-checked")).toBe("false");
+  expect(two.getAttribute("aria-checked")).toBe("true");
+  expect(two.closest("label")?.classList.contains("selected")).toBe(true);
+  expect(two.closest("label")?.querySelector(".bundle-option-badge")?.textContent).toBe("Save 10%");
+  expect(one.closest("label")?.querySelector(".bundle-option-badge")).toBeNull();
+  expect(three.closest("label")?.querySelector(".bundle-option-badge")).toBeNull();
   expect(one.closest("label")?.textContent).toContain("$48.97");
   expect(two.closest("label")?.textContent).toContain("$44.08");
+  expect(two.closest("label")?.textContent).toContain("$88.16 total");
   expect(three.closest("label")?.textContent).toContain("$36.73");
+  expect(three.closest("label")?.textContent).toContain("$110.19 for 3");
+  expect(screen.getByLabelText("Quantity").textContent).toBe("2");
+  expect(addButtons()[0].textContent).toContain("$88.16");
+  expect(addButtons()[0].querySelector("s")?.textContent).toBe("$97.94");
   expect(container.querySelector(".product-title-row")?.textContent).toContain("$48.97");
   expect(container.querySelector(".bundle-terms")?.textContent).toMatch(/Mix and match any eligible IQON supplements/);
   expect(container.querySelector(".bundle-terms")?.textContent).not.toContain("Gut Health is not");
+  fireEvent.click(one);
+  await waitFor(()=>expect(one.getAttribute("aria-checked")).toBe("true"));
+  expect(screen.getByLabelText("Quantity").textContent).toBe("1");
+  expect(addButtons()[0].textContent).toContain("$48.97");
+  expect(addButtons()[0].querySelector("s")).toBeNull();
+  fireEvent.click(addButtons()[0]);
+  expect(store.add).toHaveBeenLastCalledWith(creatine.id,1,variant.id);
   fireEvent.click(three);
   await waitFor(()=>expect(three.getAttribute("aria-checked")).toBe("true"));
   expect(screen.getByLabelText("Quantity").textContent).toBe("3");
@@ -108,8 +126,9 @@ it("variants: switching options keeps one time pricing from the selected variant
   render(React.createElement(ProductPage,{product}));
   fireEvent.change(screen.getByRole("combobox",{name:"Select option"}),{target:{value:product.variants[1].id}});
   expect(screen.getByRole("radio",{name:/^Buy 2/}).closest("label")?.textContent).toContain("$54");
+  expect(screen.getByRole("radio",{name:/^Buy 2/}).closest("label")?.textContent).toContain("$108 total");
   fireEvent.click(addButtons()[0]);
-  expect(store.add).toHaveBeenLastCalledWith(product.id,1,product.variants[1].id);
+  expect(store.add).toHaveBeenLastCalledWith(product.id,2,product.variants[1].id);
 });
 
 for(const handle of BUNDLE_ELIGIBLE_HANDLES)it(`${handle}: gallery-first layout and all approved bundle choices`,()=>{
@@ -129,7 +148,7 @@ for(const handle of BUNDLE_ELIGIBLE_HANDLES)it(`${handle}: gallery-first layout 
  expect(controls.length).toBeGreaterThan(0);
  for(const control of controls)expect(gallery.compareDocumentPosition(control)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
  expect(screen.getAllByRole("radio")).toHaveLength(3);
- fireEvent.click(screen.getByRole("radio",{name:/^Buy 2/}));
+ expect(screen.getByRole("radio",{name:/^Buy 2/}).getAttribute("aria-checked")).toBe("true");
  fireEvent.click(addButtons()[0]);
  expect(store.add).toHaveBeenLastCalledWith(handle,2,variant.id);
 });
@@ -212,11 +231,15 @@ it("a qualified skincare product shows the independent skincare bundle at the ap
  expect(container.querySelector(".bundle-heading span")?.textContent).toBe("Buy 2, save 10% · Buy 3+, save 15%");
  expect(screen.getByRole("radiogroup",{name:"Bundle quantity"})).toBeTruthy();
  const [one,two,three]=["Buy 1","Buy 2","Buy 3+"].map(name=>screen.getByRole("radio",{name:new RegExp(`^${name.replace("+","\\+")}`)}));
+ expect(two.getAttribute("aria-checked")).toBe("true");
+ expect(two.closest("label")?.querySelector(".bundle-option-badge")?.textContent).toBe("Save 10%");
  expect(one.closest("label")?.textContent).toContain("One time purchase");
- expect(two.closest("label")?.textContent).toContain("Save 10% on each");
+ expect(two.closest("label")?.textContent).toContain("Save 10% on each · $178.20 total");
  expect(two.closest("label")?.textContent).toContain("$89.10");
- expect(three.closest("label")?.textContent).toContain("Save 15% on each");
+ expect(three.closest("label")?.textContent).toContain("Save 15% on each · $252.45 for 3");
  expect(three.closest("label")?.textContent).toContain("$84.15");
+ expect(addButtons()[0].textContent).toContain("$178.20");
+ expect(addButtons()[0].querySelector("s")?.textContent).toBe("$198");
  const terms=container.querySelector(".bundle-terms")?.textContent||"";
  expect(terms).toMatch(/^Mix and match any IQON skincare: every skincare item in your bag counts toward the bundle\./);
  expect(terms).not.toMatch(/supplements:|25%|not part of the bundle offer/);
@@ -274,4 +297,60 @@ it("preview store keeps the original skincare launch wording byte-identical",()=
       cleanup();
     }
   }finally{store.mode="live";}
+});
+
+it("all 11 supplements and 8 skincare pages open with 2 units preselected, honest Save 10% badge, exact totals, and 1-tap Buy 1 / Buy 3+",()=>{
+  const cases=[
+    ...BUNDLE_ELIGIBLE_HANDLES.map(id=>{
+      const base=products.find(p=>p.id===id)!;
+      return {family:"supplements" as const,topPercent:25,product:{...base,available:true,variants:[{...variant,id:`gid://shopify/ProductVariant/supp-${id}`,price:base.price}]}};
+    }),
+    ...SKINCARE_BUNDLE_ELIGIBLE_HANDLES.map(id=>{
+      const base=products.find(p=>p.id===id)!;
+      const entry=launchIdentity.products.find(p=>p.handle===id)!;
+      const price=Number(entry.approvedPriceUsd);
+      return {family:"skincare" as const,topPercent:15,product:{...base,available:true,pricePending:false,launchQualified:true,price,currency:"USD",requiresSellingPlan:false,variants:[{id:entry.variantId!,title:"Default Title",price,currency:"USD",available:true}]}};
+    }),
+  ];
+  expect(cases).toHaveLength(19);
+  for(const {family,topPercent,product} of cases){
+    const {container}=render(React.createElement(ProductPage,{product}));
+    const [one,two,three]=["Buy 1","Buy 2","Buy 3+"].map(name=>screen.getByRole("radio",{name:new RegExp(`^${name.replace("+","\\+")}`)}));
+    const twoEst=bundleEstimate(product.price,2,family);
+    const threeEst=bundleEstimate(product.price,3,family);
+    expect(two.getAttribute("aria-checked")).toBe("true");
+    expect(one.getAttribute("aria-checked")).toBe("false");
+    expect(three.getAttribute("aria-checked")).toBe("false");
+    expect(screen.getByLabelText("Quantity").textContent).toBe("2");
+    const badges=container.querySelectorAll(".bundle-option-badge");
+    expect(badges).toHaveLength(1);
+    expect(badges[0].textContent).toBe("Save 10%");
+    expect(two.closest("label")?.contains(badges[0])).toBe(true);
+    expect(container.querySelector(".bundle-choices")?.textContent).not.toMatch(/Most chosen|Most popular|Best seller/i);
+    expect(two.closest("label")?.textContent).toContain(money(tierUnitPrice(product.price,10),"USD"));
+    expect(two.closest("label")?.textContent).toContain(`${money(twoEst.total,"USD")} total`);
+    for(const btn of addButtons()){
+      expect(btn.textContent).toContain(money(twoEst.total,"USD"));
+      expect(btn.querySelector("s")?.textContent).toBe(money(twoEst.gross,"USD"));
+    }
+    fireEvent.click(addButtons()[0]);
+    expect(store.add).toHaveBeenLastCalledWith(product.id,2,product.variants![0].id);
+    // 1 unit stays one tap away
+    fireEvent.click(one);
+    expect(one.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByLabelText("Quantity").textContent).toBe("1");
+    expect(addButtons()[0].textContent).toContain(money(product.price,"USD"));
+    expect(addButtons()[0].querySelector("s")).toBeNull();
+    fireEvent.click(addButtons()[0]);
+    expect(store.add).toHaveBeenLastCalledWith(product.id,1,product.variants![0].id);
+    // 3+ stays available
+    fireEvent.click(three);
+    expect(three.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByLabelText("Quantity").textContent).toBe("3");
+    expect(three.closest("label")?.textContent).toContain(money(tierUnitPrice(product.price,topPercent),"USD"));
+    expect(addButtons()[0].textContent).toContain(money(threeEst.total,"USD"));
+    fireEvent.click(addButtons()[0]);
+    expect(store.add).toHaveBeenLastCalledWith(product.id,3,product.variants![0].id);
+    cleanup();
+  }
 });
