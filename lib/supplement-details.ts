@@ -101,13 +101,13 @@ export const supplementDetails: Record<string, SupplementDetails> = {
     country: "USA", contents: "378 g powder", netWeight: "378 g", grossWeight: "499 g", flavor: "Chocolate",
     ingredients: "Hydrolyzed Collagen Peptides (from bovine hide), Cocoa Powder, Acacia Powder, Natural Flavor, Sodium Chloride, Xanthan Gum, Stevia Extract Powder (Reb A), Silica.",
     directions: ["As a dietary supplement, adults mix two (2) scoops with 8–10 oz (236–295 ml) of a favorite beverage in a shaker cup or blender."],
-    cautions: [], storage: `${storage} Keep away from direct light.`, dietary: ["Gluten-free", "Non-GMO"],
+    cautions: ["Do not exceed recommended dose. Consult a physician if pregnant, nursing, under 18, or have a medical condition. This product is sold by weight, not volume. Settling may occur."], storage: `${storage} Keep away from direct light.`, dietary: ["Gluten-free", "Non-GMO"],
   },
   "hydrolyzed-collagen-peptides": {
     country: "USA", contents: "280 g powder", netWeight: "280 g", grossWeight: "376 g", flavor: "Unflavored",
     ingredients: "Bovine Hide Collagen Peptides.",
     directions: ["Add one (1) level scoop to 8–10 oz (236–295 ml) of chilled water or a preferred beverage in a shaker cup. Mix for about 5 seconds. Drink and enjoy a shake each day."],
-    cautions: [], storage, dietary: ["Gluten-free", "Lactose-free", "Corn-free"],
+    cautions: ["Do not exceed recommended dose. Consult a physician if pregnant, nursing, under 18, or have a medical condition. This product is sold by weight, not volume. Settling may occur."], storage, dietary: ["Gluten-free", "Lactose-free", "Corn-free"],
   },
   "colostrum-powder": {
     country: "USA", contents: "69 g powder", netWeight: "69 g", grossWeight: "114 g",
@@ -120,6 +120,6 @@ export const supplementDetails: Record<string, SupplementDetails> = {
     country: "USA", contents: "281 g powder", netWeight: "281 g", grossWeight: "281 g", flavor: "Unflavored",
     ingredients: "Creatine Monohydrate.",
     directions: ["As a dietary supplement, adults take one (1) scoop in eight (8) oz of water or juice four (4) times daily during the first five (5) days (loading phase). After the loading phase, take one (1) or two (2) times daily, or as directed by a healthcare professional."],
-    cautions: [], storage: `${storage} Keep away from direct light.`, dietary: ["Gluten-free", "Lactose-free", "Non-GMO", "Corn-free", "Vegan"],
+    cautions: ["Do not exceed recommended dose. Consult a physician if pregnant, nursing, under 18, or have a medical condition."], storage: `${storage} Keep away from direct light.`, dietary: ["Gluten-free", "Lactose-free", "Non-GMO", "Corn-free", "Vegan"],
   },
 };
