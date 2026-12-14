@@ -89,7 +89,7 @@ test('Retinol Rx buying path at 402 and 1440', {timeout: 240000}, async t => {
       assert.ok(fold.price.bottom <= visibleBottom, 'price on the first screen');
       assert.ok(fold.intro.bottom <= visibleBottom, `what it is and who it suits clear of the purchase bar (${fold.intro.bottom} > ${visibleBottom})`);
       assert.equal(fold.buttons.length, 1, `exactly one Add to bag on the first screen: ${fold.buttons}`);
-      assert.match(fold.buttons[0], /^Add to bag \$198(?:\.00)?\s*\$178\.20$/);
+      assert.match(fold.buttons[0], /^Add to bag\s+\$198(?:\.00)?\s*\$178\.20$/);
       assert.equal(fold.introBg, 'rgba(0, 0, 0, 0)', 'no tinted panel behind the opening copy');
       assert.ok(fold.layers.every(([image, opacity]) => image === 'none' && opacity === '1'), 'no overlay or fade on the opening copy');
       const introText = await page.locator('.retinol-intro').innerText();
@@ -120,11 +120,11 @@ test('Retinol Rx buying path at 402 and 1440', {timeout: 240000}, async t => {
       await buyOne.click();
       assert.equal(await buyOne.getAttribute('aria-checked'), 'true', 'Buy 1 remains selectable');
       assert.equal(await page.locator('.add-to-bag-row .quantity span').innerText(), '1');
-      assert.match(await page.locator('.add-to-bag-row .button').innerText(), /^Add to bag \$99(\.00)?$/);
+      assert.match(await page.locator('.add-to-bag-row .button').innerText(), /^Add to bag\s+\$99(\.00)?$/);
       await buyTwo.click();
       assert.equal(await buyTwo.getAttribute('aria-checked'), 'true');
       assert.equal(await page.locator('.add-to-bag-row .quantity span').innerText(), '2');
-      assert.match(await page.locator('.add-to-bag-row .button').innerText(), /^Add to bag \$198(?:\.00)?\s*\$178\.20$/);
+      assert.match(await page.locator('.add-to-bag-row .button').innerText(), /^Add to bag\s+\$198(?:\.00)?\s*\$178\.20$/);
       const assurance = await page.locator('.purchase-assurance').innerText();
       assert.match(assurance, /Shipping usually takes 3 to 5 days\. Cost shown at checkout\./);
       assert.match(assurance, /returned within 30 days of delivery/);
