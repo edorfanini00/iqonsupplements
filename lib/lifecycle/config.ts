@@ -16,5 +16,24 @@ export function lifecycleConfig(env: Env) {
     reminders: master && env.LIFECYCLE_REMINDERS_ENABLED === "true",
     secret: secret && secret.length >= 32 ? secret : null,
     notBefore: Number.isFinite(activation) ? new Date(activation) : null,
+    remindersNotBefore: utcActivation(env.LIFECYCLE_REMINDERS_NOT_BEFORE),
   };
+}
+
+// Require an explicit UTC instant, rejecting date-only, offsets and normalized invalid dates.
+function utcActivation(value: string | undefined): Date | null {
+  if (!value || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return null;
+  const at = new Date(value);
+  return Number.isFinite(at.getTime()) && at.toISOString() === (value.length === 20 ? value.replace("Z", ".000Z") : value) ? at : null;
+}
+
+export function reminderWindow(now: Date, activation: Date | null): { start: Date; end: Date } | null {
+  if (!Number.isFinite(now.getTime()) || !activation || !Number.isFinite(activation.getTime()) || activation > now) return null;
+  const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  return { start: new Date(Math.max(midnight, activation.getTime())), end: now };
+}
+
+export function reminderEligible(due: Date | null, now: Date, activation: Date | null): boolean {
+  const window = reminderWindow(now, activation);
+  return !!window && !!due && due >= window.start && due <= window.end;
 }

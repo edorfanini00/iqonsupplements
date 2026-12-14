@@ -98,7 +98,8 @@ export function prismaTransactionalEmailStore(prisma: PrismaClient, now: () => D
       }
       const stale = new Date(at.getTime() - staleAfterMs);
       const windowStart = new Date(at.getTime() - AMBIGUOUS_SEND_WINDOW_MS);
-      if (kind === "lifecycle_usage" || kind === "lifecycle_reminder") {
+      const lifecycle = kind === "lifecycle_usage" || kind === "lifecycle_reminder";
+      if (lifecycle) {
         // Lifecycle never automatically repeats an uncertain attempt, even inside
         // the provider window. A crashed claim is uncertain too. Review/order behavior is unchanged.
         await table.updateMany({
@@ -111,19 +112,21 @@ export function prismaTransactionalEmailStore(prisma: PrismaClient, now: () => D
       const take = { status: "sending", claimToken: token, claimedAt: at, attempts: { increment: 1 } };
       // Each step is one conditional UPDATE: Postgres re-checks the WHERE clause
       // after acquiring the row lock, so only one concurrent claimer can match.
+      // Lifecycle is excluded from every ambiguous/stale branch below, even if
+      // uncertainty arrives after terminalization. Only certainly-unsent failures retry.
       // Nothing reached the customer yet: retry with the current snapshot.
       let reclaimed = await table.updateMany({ where: { kind, dedupeKey, status: "failed", sendUncertain: false }, data: { ...take, snapshot: json } });
-      if (reclaimed.count === 0) {
+      if (!lifecycle && reclaimed.count === 0) {
         reclaimed = await table.updateMany({ where: { kind, dedupeKey, status: "failed", sendUncertain: true, createdAt: { gte: windowStart } }, data: take });
       }
-      if (reclaimed.count === 0) {
+      if (!lifecycle && reclaimed.count === 0) {
         // The previous owner vanished mid send: it may have been delivered.
         reclaimed = await table.updateMany({
           where: { kind, dedupeKey, status: "sending", claimedAt: { lt: stale }, createdAt: { gte: windowStart } },
           data: { ...take, sendUncertain: true },
         });
       }
-      if (reclaimed.count === 0) {
+      if (!lifecycle && reclaimed.count === 0) {
         await table.updateMany({
           where: {
             kind,

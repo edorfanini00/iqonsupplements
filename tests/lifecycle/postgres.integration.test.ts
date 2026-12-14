@@ -7,6 +7,7 @@ import { prismaTransactionalEmailStore } from "../../lib/orders/webhooks/store";
 import { prismaReviewDataStore } from "../../lib/reviews/store";
 import { runLifecycleJob, type LifecycleJobDeps } from "../../lib/lifecycle/job";
 import { hashEmailForSuppression } from "../../lib/reviews/config";
+import { lifecycleConfig } from "../../lib/lifecycle/config";
 import { FakeSender } from "../orders/memory";
 import { DELIVERY, LIVE, EMAIL, ENV, NOW } from "./fixtures";
 
@@ -140,3 +141,154 @@ test("bounded rotating scans progress beyond the first batch; budget prevents di
   const sender = new FakeSender(), exhausted = dependencies(db, sender); let tick = 0; exhausted.clock = () => (tick++ === 0 ? 0 : 36_000);
   await runLifecycleJob(exhausted); assert.equal(sender.attempts.length, 0);
 });
+
+// Adapted from both reviewers' real-Postgres RED schedules. Proxies only pause
+// between statements; all reads, writes and predicates execute in independent pools.
+for (const kind of ["lifecycle_usage", "lifecycle_reminder"] as const) {
+  test(`fix R1 ${kind}: uncertainty arriving after terminalization never reclaims`, { skip, timeout: 10_000 }, async () => {
+    const a = prismaTransactionalEmailStore(db, () => current);
+    const input = { kind, dedupeKey: `interleaving-${kind}`, orderId: DELIVERY.orderId, staleAfterMs: 300_000 };
+    const first = await a.claim(input); assert.ok(first.claimed);
+    let release!: () => void, reached!: () => void;
+    const paused = new Promise<void>(resolve => { reached = resolve; });
+    const resume = new Promise<void>(resolve => { release = resolve; });
+    let scheduled = false;
+    const table = new Proxy(db2.transactionalEmail, { get(target, property) {
+      if (property === "updateMany") return async (args: Parameters<typeof target.updateMany>[0]) => {
+        const value = await target.updateMany(args);
+        if (!scheduled && args?.data.lastError === "lifecycle_send_uncertain") {
+          scheduled = true; assert.equal(value.count, 0); reached(); await resume;
+        }
+        return value;
+      };
+      const value = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    } });
+    const b = prismaTransactionalEmailStore(new Proxy(db2, { get(target, property) {
+      return property === "transactionalEmail" ? table : Reflect.get(target, property);
+    } }), () => current);
+    const pending = b.claim(input);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([paused, pending.then(() => { throw new Error("schedule boundary not reached"); }), new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("schedule timeout")), 5000); })]);
+      await a.markFailed(kind, input.dedupeKey, first.token, "provider_uncertain", true);
+      const before = await db.transactionalEmail.findUniqueOrThrow({ where: { kind_dedupeKey: { kind, dedupeKey: input.dedupeKey } } });
+      assert.equal(before.status, "failed"); assert.equal(before.sendUncertain, true);
+    } finally { clearTimeout(timer); release(); }
+    const second = await pending;
+    const row = await db.transactionalEmail.findUniqueOrThrow({ where: { kind_dedupeKey: { kind, dedupeKey: input.dedupeKey } } });
+    assert.equal(second.claimed, false); assert.equal(row.sendUncertain, true); assert.equal(row.attempts, 1);
+    assert.equal((await b.claim(input)).claimed, false);
+    assert.equal((await db.transactionalEmail.findUniqueOrThrow({ where: { kind_dedupeKey: { kind, dedupeKey: input.dedupeKey } } })).status, "sent_unconfirmed");
+  });
+}
+
+test("fix R1 lifecycle stale refusal and certain retries preserve order/review uncertainty semantics", { skip }, async () => {
+  for (const kind of ["lifecycle_usage", "lifecycle_reminder", "order_confirmation", "shipping_confirmation", "review_request", "review_reminder", "review_backfill"] as const) {
+    const lifecycle = kind.startsWith("lifecycle_");
+    for (const mode of ["certain", "uncertain", "stale", "expired"] as const) {
+      current = new Date(NOW);
+      const store = prismaTransactionalEmailStore(db, () => current);
+      const input = { kind, dedupeKey: `${kind}-${mode}`, orderId: DELIVERY.orderId, staleAfterMs: 300_000 };
+      const first = await store.claim(input); assert.ok(first.claimed);
+      if (mode !== "stale") await store.markFailed(kind, input.dedupeKey, first.token, "synthetic", mode !== "certain");
+      current = new Date(NOW.getTime() + (mode === "expired" ? 24 * 3600_000 : 6 * 60_000));
+      const second = await store.claim(input);
+      assert.equal(second.claimed, mode === "certain" || (!lifecycle && mode !== "expired"), `${kind}/${mode}`);
+      if (second.claimed) assert.equal(second.sendUncertain, mode !== "certain");
+      else assert.equal(second.status, "sent_unconfirmed");
+    }
+  }
+});
+
+async function reminderSetup(sender = new FakeSender()) {
+  const d = dependencies(db, sender); d.env.LIFECYCLE_USAGE_ENABLED = "false";
+  const pref = await d.store.ensure(DELIVERY, hashEmailForSuppression(EMAIL));
+  assert.equal(await d.store.consent(pref.id, 0, { product: DELIVERY.products[0], start: "2026-12-10", due: "2027-02-08" }, NOW), true);
+  current = new Date("2027-02-08T12:00:00.000Z");
+  return { d, sender, pref };
+}
+
+test("fix R1 reminder SQL and job reject missing invalid or future activation", { skip }, async () => {
+  const { d, sender } = await reminderSetup();
+  for (const cutoff of [undefined, "invalid", "2027-02-08", "2027-02-30T00:00:00Z", "2027-02-08T00:00:00-05:00", "2027-02-09T00:00:00Z"]) {
+    d.env.LIFECYCLE_REMINDERS_NOT_BEFORE = cutoff;
+    assert.deepEqual(await d.store.due(current, lifecycleConfig(d.env).remindersNotBefore), []);
+    assert.equal((await runLifecycleJob(d)).status, 503);
+  }
+  assert.equal(sender.attempts.length, 0);
+  assert.equal(await db.transactionalEmail.count({ where: { kind: "lifecycle_reminder" } }), 0);
+});
+
+for (const scenario of ["initial activation", "pause/re-enable"] as const) {
+ test(`fix R1 ${scenario} cannot release historical requested dates`, { skip }, async () => {
+  const { d, sender, pref } = await reminderSetup();
+  current = new Date("2027-02-07T12:00:00Z");
+  if (scenario === "pause/re-enable") {
+    assert.equal((await runLifecycleJob(d)).status, 200);
+    assert.equal(sender.attempts.length, 0);
+  }
+  d.env.LIFECYCLE_REMINDERS_ENABLED = "false";
+  current = new Date("2027-02-08T12:00:00Z");
+  await runLifecycleJob(d);
+  current = new Date("2027-02-09T12:00:00Z");
+  await runLifecycleJob(d);
+  d.env.LIFECYCLE_REMINDERS_ENABLED = "true";
+  for (const activation of ["2027-02-09T00:00:00Z", "2026-12-01T00:00:00Z"]) {
+    d.env.LIFECYCLE_REMINDERS_NOT_BEFORE = activation;
+    assert.deepEqual(await d.store.due(current, new Date(activation)), []);
+    assert.equal((await runLifecycleJob(d)).status, 200);
+  }
+  current = new Date("2027-04-08T12:00:00Z");
+  d.env.LIFECYCLE_REMINDERS_NOT_BEFORE = "2027-04-08T12:00:00Z";
+  assert.equal((await runLifecycleJob(d)).status, 200);
+  assert.equal(sender.attempts.length, 0);
+  const saved = await d.store.get(pref.id);
+  assert.equal(saved!.selection!.due, "2027-02-08"); assert.equal(saved!.due_at!.toISOString(), "2027-02-08T00:00:00.000Z");
+ });
+}
+
+test("fix R1 current UTC day positive control and exact activation boundary", { skip }, async () => {
+  const { d, sender, pref } = await reminderSetup();
+  d.env.LIFECYCLE_REMINDERS_NOT_BEFORE = "2027-02-08T00:00:00.001Z";
+  assert.deepEqual(await d.store.due(current, new Date(d.env.LIFECYCLE_REMINDERS_NOT_BEFORE)), []);
+  await runLifecycleJob(d); assert.equal(sender.attempts.length, 0);
+  d.env.LIFECYCLE_REMINDERS_NOT_BEFORE = "2027-02-08T00:00:00Z";
+  assert.deepEqual((await d.store.due(current, new Date(d.env.LIFECYCLE_REMINDERS_NOT_BEFORE))).map(p => p.id), [pref.id]);
+  current = new Date("2027-02-08T23:59:59.999Z");
+  assert.equal((await runLifecycleJob(d)).status, 200); assert.equal(sender.sent.length, 1);
+});
+
+for (const change of ["midnight", "restart", "missing", "disabled"] as const) {
+  test(`fix R1 final reminder gate refuses ${change} after SQL selection`, { skip }, async () => {
+    const { d, sender, pref } = await reminderSetup();
+    let changed = false;
+    // The second suppression read is the final awaited operation before dispatch.
+    let reads = 0;
+    d.reviews.isSuppressed = async () => {
+      if (++reads === 2) {
+        changed = true;
+        if (change === "midnight") current = new Date("2027-02-09T00:00:00Z");
+        if (change === "restart") d.env.LIFECYCLE_REMINDERS_NOT_BEFORE = "2027-02-08T12:00:00Z";
+        if (change === "missing") delete d.env.LIFECYCLE_REMINDERS_NOT_BEFORE;
+        if (change === "disabled") d.env.LIFECYCLE_REMINDERS_ENABLED = "false";
+      }
+      return false;
+    };
+    assert.equal((await runLifecycleJob(d)).status, 200); assert.equal(changed, true); assert.equal(sender.attempts.length, 0);
+    const row = await db.transactionalEmail.findUniqueOrThrow({ where: { kind_dedupeKey: { kind: "lifecycle_reminder", dedupeKey: pref.id } } });
+    assert.equal(row.status, "skipped"); assert.equal(row.lastError, "lifecycle_final_gate");
+  });
+}
+
+for (const channel of ["usage", "reminder"] as const) {
+  test(`fix R1 dispatch refuses an uncertain ${channel} claim defensively`, { skip }, async () => {
+    const { d, sender } = await reminderSetup();
+    if (channel === "usage") { current = new Date(NOW); d.env.LIFECYCLE_USAGE_ENABLED = "true"; d.env.LIFECYCLE_REMINDERS_ENABLED = "false"; }
+    const claim = d.ledger.claim.bind(d.ledger);
+    d.ledger.claim = async input => { const result = await claim(input); return result.claimed ? { ...result, sendUncertain: true } : result; };
+    assert.equal((await runLifecycleJob(d)).status, 200); assert.equal(sender.attempts.length, 0);
+    const row = await db.transactionalEmail.findFirstOrThrow({ where: { kind: `lifecycle_${channel}` } });
+    assert.equal(row.status, "failed"); assert.equal(row.sendUncertain, true); assert.equal(row.lastError, "lifecycle_send_uncertain");
+  });
+}

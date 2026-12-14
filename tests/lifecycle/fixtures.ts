@@ -1,3 +1,4 @@
+import { reminderEligible } from "../../lib/lifecycle/config";
 import { randomUUID } from "node:crypto";
 import type { LifecycleStore, Preference, Selection } from "../../lib/lifecycle/store";
 import type { VerifiedDelivery, RawDeliveryOrder } from "../../lib/lifecycle/delivery";
@@ -5,7 +6,7 @@ import type { OrderLiveStatus } from "../../lib/reviews/shopify-orders";
 import { hashEmailForSuppression } from "../../lib/reviews/config";
 export const NOW = new Date("2026-12-14T12:00:00.000Z");
 export const SECRET = "synthetic-lifecycle-secret-at-least-32-characters";
-export const ENV = { LIFECYCLE_TOKEN_SECRET: SECRET, SUPPLEMENTS_LIFECYCLE_ENABLED: "true", LIFECYCLE_USAGE_ENABLED: "true", LIFECYCLE_REMINDERS_ENABLED: "true", LIFECYCLE_USAGE_NOT_BEFORE: "2026-12-01T00:00:00.000Z" };
+export const ENV = { LIFECYCLE_REMINDERS_NOT_BEFORE: "2026-12-01T00:00:00.000Z", LIFECYCLE_TOKEN_SECRET: SECRET, SUPPLEMENTS_LIFECYCLE_ENABLED: "true", LIFECYCLE_USAGE_ENABLED: "true", LIFECYCLE_REMINDERS_ENABLED: "true", LIFECYCLE_USAGE_NOT_BEFORE: "2026-12-01T00:00:00.000Z" };
 export const EMAIL = "synthetic@example.test";
 export const DELIVERY: VerifiedDelivery = { orderId: "91001", fulfillmentId: "92001", deliveredAt: "2026-12-10T12:00:00.000Z", products: [{ handle: "nmn", quantity: 2, lineId: "93001" }, { handle: "retinol-rx", quantity: 1, lineId: "93002" }], source: "shopify-delivered-at-v1" };
 export const LIVE: OrderLiveStatus = { orderId: DELIVERY.orderId, orderName: null, test: false, cancelled: false, financialStatus: "paid", isRenewal: false, lineItems: DELIVERY.products.map(p => ({ lineId: p.lineId, title: "", currentQuantity: p.quantity, productId: null, productHandle: p.handle })) };
@@ -23,7 +24,7 @@ export class MemoryLifecycle implements LifecycleStore {
     this.rows.set(p.id, p); return structuredClone(p);
   }
   async get(id: string) { return structuredClone(this.rows.get(id) ?? null); }
-  async due(now: Date) { return [...this.rows.values()].filter(p => p.status === "opted_in" && p.due_at && p.due_at <= now).map(p => structuredClone(p)); }
+  async due(now: Date, activation: Date | null) { return [...this.rows.values()].filter(p => p.status === "opted_in" && reminderEligible(p.due_at, now, activation)).map(p => structuredClone(p)); }
   async checked() {}
   async suppressed(hash: string) { return this.suppressedEmails.has(hash); }
   async suppress(hash: string) {

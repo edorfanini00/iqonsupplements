@@ -6,7 +6,7 @@ import type { EmailSender, SendOutcome } from "../orders/webhooks/sender";
 import type { TransactionalEmailStore } from "../orders/webhooks/store";
 import { sameDelivery, type DeliveryLookup } from "./delivery";
 import type { LifecycleStore, Preference } from "./store";
-import { DAY, lifecycleConfig } from "./config";
+import { DAY, lifecycleConfig, reminderEligible, reminderWindow } from "./config";
 import { signLifecycleToken } from "./token";
 import { renderLifecycleEmail } from "./emails";
 export interface LifecycleJobDeps {
@@ -20,7 +20,9 @@ export async function runLifecycleJob(d: LifecycleJobDeps) {
   const result = { usageEnabled: cfg.usage, remindersEnabled: cfg.reminders, scanned: 0, sentUsage: 0, sentReminders: 0, held: 0 };
   if (!cfg.usage && !cfg.reminders) return { status: 200, body: result };
   if (!cfg.secret || !d.sender || !d.deliveryLookup || !d.statusLookup || (cfg.usage && !cfg.notBefore)) return { status: 503, body: { ...result, error: "Lifecycle configuration incomplete" } };
-  const now = d.now?.() ?? new Date(), clock = d.clock ?? Date.now, started = clock();
+  const now = d.now?.() ?? new Date();
+  if (cfg.reminders && !reminderWindow(now, cfg.remindersNotBefore)) return { status: 503, body: { ...result, error: "Lifecycle configuration incomplete" } };
+  const clock = d.clock ?? Date.now, started = clock();
   const budget = () => clock() - started < 35_000;
   const configStillAllows = (kind: "usage" | "reminder") => lifecycleConfig(d.env)[kind === "usage" ? "usage" : "reminders"];
   async function send(pref: Preference, kind: "usage" | "reminder") {
@@ -39,13 +41,17 @@ export async function runLifecycleJob(d: LifecycleJobDeps) {
     const emailKind = kind === "usage" ? "lifecycle_usage" : "lifecycle_reminder";
     const claim = await d.ledger.claim({ kind: emailKind, dedupeKey: pref.id, orderId: pref.order_id, snapshot: { rendered }, staleAfterMs: 5 * 60_000 });
     if (!claim.claimed) return;
+    if (claim.sendUncertain) {
+      await d.ledger.markFailed(emailKind, pref.id, claim.token, "lifecycle_send_uncertain", true);
+      result.held++; return;
+    }
     // Revalidate after claim and remote awaits, immediately before external dispatch.
     const statuses = await d.statusLookup!([pref.order_id]);
     const status = statuses.get(pref.order_id);
     const latest = await d.store.get(pref.id);
     const liveAllowed = status && !status.test && !status.cancelled && status.financialStatus === "paid" && !status.isRenewal && pref.delivery.products.every(p => status.lineItems.some(l => l.lineId === p.lineId && l.productHandle === p.handle && l.currentQuantity >= p.quantity));
-    const consentAllowed = kind === "usage" || (latest?.status === "opted_in" && latest.version === pref.version && latest.selection && latest.due_at && latest.due_at <= now);
-    if (!liveAllowed || !consentAllowed || await suppressed() || !configStillAllows(kind) || !budget()) {
+    const consentAllowed = kind === "usage" || (latest?.status === "opted_in" && latest.version === pref.version && latest.selection);
+    if (!liveAllowed || !consentAllowed || await suppressed() || !configStillAllows(kind) || !budget() || (kind === "reminder" && !reminderEligible(latest?.due_at ?? null, d.now?.() ?? new Date(), lifecycleConfig(d.env).remindersNotBefore))) {
       await d.ledger.markSkipped(emailKind, pref.id, claim.token, "lifecycle_final_gate"); result.held++; return;
     }
     let outcome: SendOutcome;
@@ -62,7 +68,7 @@ export async function runLifecycleJob(d: LifecycleJobDeps) {
   }
   try {
     // Reminders get capacity before discovery. Separate bounded scans avoid starvation by shipped orders.
-    if (cfg.reminders) for (const pref of await d.store.due(now)) {
+    if (cfg.reminders) for (const pref of await d.store.due(now, cfg.remindersNotBefore)) {
       if (!budget()) break;
       await d.store.checked(pref.id, now);
       await send(pref, "reminder");
