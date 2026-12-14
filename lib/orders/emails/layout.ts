@@ -24,7 +24,7 @@ export function lineItemPlaceholder(brand: EmailBrandConfig): string {
   return `${brand.assetOrigin}/images/email/products/placeholder.jpg`;
 }
 
-export function shell(opts: { title: string; preheader: string; body: string; brand: EmailBrandConfig }): string {
+export function shell(opts: { title: string; preheader: string; body: string; brand: EmailBrandConfig; footerExtraHtml?: string }): string {
   const { brand } = opts;
   const logo = `${brand.assetOrigin}/images/email/iqon-wordmark-ink.png`;
   // Filler stops clients pulling body copy into the inbox preview after the preheader.
@@ -96,7 +96,7 @@ ${opts.body}
 </td></tr>
 <tr><td class="bg-card pad b-line" bgcolor="${CARD}" style="background:${CARD};padding:28px 40px 32px 40px;border:1px solid ${LINE};border-top:1px solid ${LINE};">
 <p class="t-muted" style="margin:0 0 8px 0;font-family:${SANS};font-size:12px;line-height:18px;letter-spacing:1.4px;text-transform:uppercase;color:${MUTED};">IQON Supplements &amp; Skincare</p>
-<p class="t-muted" style="margin:0;font-family:${SANS};font-size:12px;line-height:18px;color:${MUTED};">You are receiving this email because you placed an order with IQON.<br><a href="${escapeHtml(brand.siteUrl)}" class="t-muted" style="color:${MUTED};text-decoration:underline;">${escapeHtml(displayHost(brand.siteUrl))}</a></p>
+<p class="t-muted" style="margin:0;font-family:${SANS};font-size:12px;line-height:18px;color:${MUTED};">You are receiving this email because you placed an order with IQON.<br><a href="${escapeHtml(brand.siteUrl)}" class="t-muted" style="color:${MUTED};text-decoration:underline;">${escapeHtml(displayHost(brand.siteUrl))}</a></p>${opts.footerExtraHtml ? `\n${opts.footerExtraHtml}` : ""}
 </td></tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->

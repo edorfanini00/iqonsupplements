@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { Category, Product, StoreCatalog } from "./catalog";
+import type { CustomerReview } from "./reviews";
 import { isActiveSkincareHandle, isHeldSkincareHandle } from "./skincare-identity";
 import { isRedirectedProductHandle } from "./legacy-redirects";
 import type { JournalArticle } from "./journal";
@@ -111,18 +112,40 @@ export function breadcrumbJsonLd(items: {name: string; path: string}[]): JsonLd 
 /** Mirrors the visible product facts. The offer is the "One time purchase" price shown for the default
  * variant (the page's first available variant). Coming-soon, unpriced and subscription-only products have no
  * verifiable one-time offer, so no Product node is emitted for them (an offer-less Product is an invalid rich
- * result). No ratings, GTINs or policies. */
-export function productJsonLd(product: Product, comingSoon: boolean): JsonLd | null {
+ * result). `aggregateRating` and `review` are emitted ONLY when real published customer reviews exist — never
+ * from design previews or synthetic ratings. */
+export function productJsonLd(product: Product, comingSoon: boolean, publishedReviews: CustomerReview[] = []): JsonLd | null {
   const variant = product.variants?.find(v => v.available) || product.variants?.[0];
   if (comingSoon || product.pricePending || product.requiresSellingPlan || !variant || !Number.isFinite(variant.price)) return null;
   const offer = {
     "@type": "Offer", url: canonicalUrl(`/products/${product.id}`), price: variant.price.toFixed(2), priceCurrency: variant.currency,
     availability: product.available !== false && variant.available ? "https://schema.org/InStock" : "https://schema.org/OutOfStock",
   };
+  const realReviews = publishedReviews.filter(
+    r => r.productId === product.id && Number.isInteger(r.rating) && r.rating >= 1 && r.rating <= 5 && Boolean(r.text?.trim()),
+  );
+  const ratingData = realReviews.length > 0 ? {
+    aggregateRating: {
+      "@type": "AggregateRating",
+      ratingValue: Number((realReviews.reduce((sum, r) => sum + r.rating, 0) / realReviews.length).toFixed(2)),
+      reviewCount: realReviews.length,
+      bestRating: 5,
+      worstRating: 1,
+    },
+    review: realReviews.slice(0, 20).map(r => ({
+      "@type": "Review",
+      author: {"@type": "Person", name: r.author},
+      datePublished: r.date,
+      ...(r.title?.trim() ? {name: r.title.trim()} : {}),
+      reviewBody: r.text,
+      reviewRating: {"@type": "Rating", ratingValue: r.rating, bestRating: 5, worstRating: 1},
+    })),
+  } : {};
   return {
     "@context": "https://schema.org", "@type": "Product", name: product.name,
     image: (product.images?.length ? product.images.map(i => i.src) : [product.image]).map(src => canonicalUrl(src)),
     brand: {"@type": "Brand", name: SITE_NAME}, url: canonicalUrl(`/products/${product.id}`), offers: offer,
+    ...ratingData,
   };
 }
 

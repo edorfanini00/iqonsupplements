@@ -6,12 +6,13 @@ import { useStore } from "./store-shell";
 import { ProductRail } from "./product-rail";
 import { HumanStory, JournalPreview, SupplementCampaign } from "./editorial";
 import { CommunityReviews } from "./community-reviews";
-import { customerReviews } from "@/lib/reviews";
+import { customerReviews, type CustomerReview } from "@/lib/reviews";
 
-export function IQONSite({designPreview=false}:{designPreview?:boolean}){
+export function IQONSite({designPreview=false,reviews}:{designPreview?:boolean;reviews?:CustomerReview[]}){
  const {products,mode}=useStore();
  const supplements=products.filter(p=>p.category==="supplements");
  const featured=supplements[0]||products[0];
+ const sourceReviews=reviews??customerReviews;
  return <main id="main" className="iqon-home">
   <CampaignHero featured={featured}/>
   <div className="collection-rail"><Link href="/collections/supplements"><span>01</span> Supplements <ArrowRight size={16}/></Link><p>Supplements and skincare. Together, IQON.</p><Link href="/collections/skincare"><span>02</span> Skincare <ArrowRight size={16}/></Link></div>
@@ -20,6 +21,6 @@ export function IQONSite({designPreview=false}:{designPreview?:boolean}){
   <HumanStory movement/>
   <JournalPreview/>
   <SupplementCampaign/>
-  <CommunityReviews category="supplements" products={supplements} reviews={customerReviews.filter(review=>supplements.some(product=>product.id===review.productId))} designPreview={designPreview&&mode==="preview"}/>
+  <CommunityReviews category="supplements" products={supplements} reviews={sourceReviews.filter(review=>supplements.some(product=>product.id===review.productId))} designPreview={designPreview&&mode==="preview"}/>
  </main>;
 }

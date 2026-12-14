@@ -543,3 +543,53 @@ model CustomerAccountSession {
   @@index([expiresAt])
   @@map("customer_account_sessions")
 }
+
+/// Customer product reviews submitted through signed post-purchase review links.
+/// `orderId` is stored internally for one-review-per-(order, product) idempotency
+/// and reminder suppression; it is never exposed on public pages or structured data.
+model ProductReview {
+  id               String    @id @default(cuid())
+  productId        String    @map("product_id")
+  orderId          String    @map("order_id")
+  rating           Int
+  title            String    @default("")
+  body             String
+  displayName      String    @map("display_name")
+  verifiedPurchase Boolean   @default(true) @map("verified_purchase")
+  /// pending | published | rejected
+  status           String
+  moderationFlags  Json?     @map("moderation_flags")
+  rejectionReason  String?   @map("rejection_reason")
+  publishedAt      DateTime? @map("published_at")
+  moderatedAt      DateTime? @map("moderated_at")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
+
+  @@unique([orderId, productId])
+  @@index([productId, status, createdAt])
+  @@index([status, createdAt])
+  @@index([orderId])
+  @@map("supplements_product_reviews")
+}
+
+/// Opt-out ledger for review-request and review-reminder emails.
+/// `scopeKey` is either "email:<sha256(lowercasedEmail)>" (suppresses all future
+/// review emails to that customer without storing raw email PII) or "order:<orderId>".
+model ReviewEmailSuppression {
+  id        String   @id @default(cuid())
+  scopeKey  String   @unique @map("scope_key")
+  source    String   @default("unsubscribe")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("supplements_review_email_suppressions")
+}
+
+/// Fixed-window rate-limit counters for public review endpoints (keyed by hashed IP or order).
+model ReviewRateLimit {
+  key       String   @id
+  count     Int      @default(1)
+  expiresAt DateTime @map("expires_at")
+
+  @@index([expiresAt])
+  @@map("supplements_review_rate_limits")
+}
