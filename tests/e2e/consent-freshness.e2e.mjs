@@ -262,7 +262,7 @@ test('cart mutation committed before refresh remains available; delayed response
   await page.goto(source+'/products/creatine-monohydrate?gclid='+clickId);await grant(page);
   await page.evaluate(()=>document.addEventListener('iqon:native-consent-invalidated',()=>window.__observedInvalidation=true));
   await page.locator('.add-to-bag-row .button:enabled').click();const committed=await held.arrived;
-  assert.equal(committed.items[0].quantity,1);
+  assert.equal(committed.items[0].quantity,2);
   const peer=await context.newPage();await peer.goto(source+'/products/gut-health');await nativeReady(peer);
   const navigated=page.waitForEvent('domcontentloaded');await withdraw(peer);
   // While the essential cart response is pending, the document stays alive
@@ -275,7 +275,7 @@ test('cart mutation committed before refresh remains available; delayed response
   const link=page.getByRole('link',{name:/Secure checkout/i});await link.waitFor();
   const consent=JSON.parse(new URL(await link.getAttribute('href')).searchParams.get('_cs'));
   assert.equal(consent.marketing,false);
-  assert.equal(await page.locator('.bag-sheet .cart-line .quantity span').textContent(),'1');
+  assert.equal(await page.locator('.bag-sheet .cart-line .quantity span').textContent(),'2');
   assert.deepEqual(metaCalls.slice(before).filter(c=>c[0]!=='consent'||c[1]!=='revoke'),[]);
   assert.equal(metaCalls.filter(c=>c[2]==='AddToCart').length,0);
   fs.writeFileSync(path.join(output,'late-cart-response.json'),JSON.stringify({committed,consent,metaCalls},null,2));

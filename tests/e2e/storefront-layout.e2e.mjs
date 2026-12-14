@@ -328,8 +328,9 @@ for (const device of VIEWPORTS) {
     const tiers = page.locator(".bundle-choices");
     await tiers.scrollIntoViewIfNeeded();
     assert.match(await tiers.innerText(), /Buy 2, save 10% · Buy 3\+, save 25%/);
+    assert.equal(await page.getByRole("radio", {name: /^Buy 2/}).getAttribute("aria-checked"), "true");
     assert.deepEqual(await page.$$eval(".bundle-option", rows => rows.map(r => r.innerText.replace(/\s+/g, " ").trim())),
-      ["Buy 1 One time purchase $39 each", "Buy 2 Save 10% on each $35.10 each", "Buy 3+ Save 25% on each $29.25 each"]);
+      ["Buy 1 One time purchase $39 each", "Buy 2 Save 10% Save 10% on each · $70.20 total $35.10 each", "Buy 3+ Save 25% on each · $87.75 for 3 $29.25 each"]);
     await page.locator(".bundle-option", {hasText: "Buy 3+"}).click();
     const add = page.locator(".add-to-bag-row button.button-dark");
     await page.waitForFunction(() => /\$87\.75/.test(document.querySelector(".add-to-bag-row button.button-dark")?.textContent || ""));
@@ -356,6 +357,7 @@ for (const device of VIEWPORTS) {
     await page.screenshot({path: path.join(shots, `${device.name}_bag_bundle_nudge.png`)});
     // Mix and match: a different eligible product reaches the 10% tier.
     await page.goto(base + "/products/liver-support"); await page.waitForFunction(() => !document.querySelector(".add-to-bag-row button.button-dark")?.disabled);
+    await page.locator(".bundle-option", {hasText: "Buy 1"}).click();
     await page.locator(".add-to-bag-row button.button-dark").click();
     await page.waitForFunction(() => /Bundle: Buy 2, save 10%/.test(document.querySelector(".bag-sheet")?.textContent || ""));
     await page.goto(base + "/checkout"); await page.waitForFunction(() => /Bundle: Buy 2, save 10%/.test(document.querySelector(".checkout-summary")?.textContent || ""));
@@ -578,7 +580,7 @@ for (const device of VIEWPORTS) {
     try {
       const add = page.locator(".add-to-bag-row button.button-dark");
       await add.click();
-      await waitForQuantity(1);
+      await waitForQuantity(2);
       await bag.getByRole("link", {name: /^Secure checkout/}).waitFor();
       // Native Tab navigation must scroll the sheet to each focused control.
       await bag.locator(".cart-line > a").focus();
@@ -599,8 +601,8 @@ for (const device of VIEWPORTS) {
       assert.match(labels[decrease + 1], /^Increase/);
       assert.match(labels[decrease + 2], /^Remove Creatine/);
       assert.match(labels.at(-1), /^Secure checkout/);
-      let previous = 1;
-      for (const value of [2, 3, 4, 3, 2, 1]) {
+      let previous = 2;
+      for (const value of [1, 2, 3, 4, 3, 2, 1]) {
         await activate(quantity.getByRole("button", {name: value > previous ? /^Increase/ : /^Decrease/}));
         await waitForQuantity(value);
         previous = value;
@@ -610,6 +612,7 @@ for (const device of VIEWPORTS) {
       await activate(bag.getByRole("button", {name: /^Remove Creatine/}));
       await bag.locator(".empty-bag").waitFor();
       await bag.getByRole("button", {name: "Close", exact: true}).click();
+      await page.locator(".bundle-option", {hasText: "Buy 1"}).click();
       await add.click();
       await waitForQuantity(1);
       await activate(quantity.getByRole("button", {name: /^Decrease/}));

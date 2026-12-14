@@ -79,8 +79,10 @@ test('S8939 launch: eight PDPs, legacy holds, mixed cart, code, checkout handoff
       record(`D-HOLD-1:${label}:${id}:add-enabled`, await addBtn.isEnabled());
       // Owner decision 10 Nov 2026: qualified skincare offers its own bundle (10% / 15%); never a subscription.
       const bundle = await page.locator('.product-detail .bundle-choices').evaluate(n => ({heading: n.querySelector('.bundle-heading strong')?.textContent, tiers: n.querySelector('.bundle-heading span')?.textContent,
+        checked: n.querySelector('[role="radio"][aria-checked="true"]')?.getAttribute('value'), badge: n.querySelector('.bundle-option-badge')?.textContent,
         rows: [...n.querySelectorAll('.bundle-option')].map(r => r.innerText.replace(/\s+/g, ' ').trim()), terms: n.querySelector('.bundle-terms')?.textContent})).catch(() => null);
       record(`D-BUNDLE-1:${label}:${id}:skincare-bundle`, bundle?.heading === 'Bundle and save' && bundle.tiers === 'Buy 2, save 10% · Buy 3+, save 15%' && bundle.rows.length === 3
+        && bundle.checked === '2' && bundle.badge === 'Save 10%'
         && /Save 10% on each/.test(bundle.rows[1]) && /Save 15% on each/.test(bundle.rows[2]) && /^Mix and match any IQON skincare: every skincare item in your bag counts toward the bundle\./.test(bundle.terms)
         && (await page.locator('.product-detail').getByText(/save 25%/i).count()) === 0, JSON.stringify(bundle).slice(0, 260));
       record(`D-CART-3:${label}:${id}:no-subscription`, (await page.locator('.product-detail').getByText(/subscri|auto-?refill/i).count()) === 0);
@@ -131,6 +133,7 @@ test('S8939 launch: eight PDPs, legacy holds, mixed cart, code, checkout handoff
   const ctx = await context(browser, {width: 1440, height: 900}); const page = await ctx.newPage();
   await page.goto(`${base}/products/retinol-rx`, {waitUntil: 'networkidle'});
   await page.waitForFunction(() => !document.querySelector('.add-to-bag-row button.button-dark')?.disabled);
+  await page.locator('.bundle-option', {hasText: 'Buy 1'}).click();
   await page.locator('.add-to-bag-row button.button-dark').click();
   await page.locator('.bag-lines').waitFor();
   await page.waitForFunction(() => document.querySelector('.bag-lines')?.textContent.includes('Retinol'));

@@ -67,3 +67,21 @@ it('keeps a quantity above three when navigation lands on its already selected 3
  expect(changed).not.toHaveBeenCalled();
  tap('Home');expect(changed.mock.calls).toEqual([[1]]);
 });
+it('starts roving tabindex on Buy 2 when opened at the default 2-unit selection, with Buy 1 and Buy 3+ one arrow away',()=>{
+ const changed=vi.fn();
+ function DefaultTwoFixture() {
+  const [quantity,setQuantity]=React.useState(2);
+  return React.createElement(ProductBundleOptions,{quantity,price:48.97,currency:'USD',setQuantity:(n:number)=>{changed(n);setQuantity(n);}});
+ }
+ render(React.createElement(DefaultTwoFixture));
+ const group=screen.getByRole('radiogroup');
+ const radios=screen.getAllByRole('radio') as HTMLButtonElement[];
+ expect(radios.map(r=>r.getAttribute('aria-checked'))).toEqual(['false','true','false']);
+ // Entering the radiogroup via Tab focuses its root first, which forwards focus to the checked Buy 2 radio.
+ React.act(()=>group.focus());
+ selected(radios,1);
+ expect(changed).not.toHaveBeenCalled();
+ tap('ArrowUp');selected(radios,0);expect(changed.mock.calls).toEqual([[1]]);
+ changed.mockClear();tap('ArrowDown');selected(radios,1);expect(changed.mock.calls).toEqual([[2]]);
+ changed.mockClear();tap('ArrowDown');selected(radios,2);expect(changed.mock.calls).toEqual([[3]]);
+});
