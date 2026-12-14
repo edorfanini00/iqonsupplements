@@ -35,8 +35,8 @@
     },
     "lib/skincare-visual-content.ts": {
       "baselineSha256": "5216289ba7a3e01ec20f4d0785e5f0afe1484798313ab2d1cc7f89363f304cc4",
-      "candidateSha256": "88b50b0e04047c415b6145bd50e7e82be08bceca06432effecc50d8c7e1d2ede",
-      "reason": "Owner-authorized invoice eight reconciliation: approved-label content, canonical discovery, exact-handle holds and legacy noindex only. Existing assets and supplement/account/affiliate behavior preserved."
+      "candidateSha256": "0bf809d25415cd84c9406160a550931a0186371d2067e92c9475b37707ada8c5",
+      "reason": "Owner-authorized invoice eight reconciliation: approved-label content, canonical discovery, exact-handle holds and legacy noindex only. Existing assets and supplement/account/affiliate behavior preserved. Owner decision 2026-12-13 (Telegram 310127): removed unsolicited 'Illustrative texture study, not the finished formula' texture captions from the five retained active skincare entries; all other copy, ingredient labels and legacy records unchanged."
     },
     "lib/seo.ts": {
       "baselineSha256": "f2ebdddc656b8975fe226aab694b88ba313ec5b3a296845c526bcd61d104f725",

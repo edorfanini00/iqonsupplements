@@ -6,7 +6,7 @@ import type { IngredientVisual } from "@/lib/skincare-visual-content";
 
 /** Conceptual ingredient-family artwork is separate from the sourced molecular diagrams. */
 export function IngredientArtwork({visual,compact=false}:{visual:IngredientVisual;compact?:boolean}) {
-  if(visual.imageSrc||visual.kind==="molecule") return <img className="skin-molecule" src={visual.imageSrc||`/images/skincare-ingredients/${visual.art}.svg`} alt={compact?"":`${visual.kind==="molecule"?"Molecular structure of":"Illustration of"} ${visual.artLabel}`} width={520} height={360} loading="lazy"/>;
+  if(visual.imageSrc||visual.kind==="molecule") return <img className="skin-molecule" src={visual.imageSrc||`/images/skincare-ingredients/${visual.art}.svg`} alt={compact?"":visual.kind==="molecule"?`Molecular structure of ${visual.artLabel}`:visual.artLabel} width={520} height={360} loading="lazy"/>;
   return <svg className={`skin-ingredient-artwork art-${visual.kind}`} viewBox="0 0 520 360" fill="none" aria-hidden="true">
     {visual.kind==="peptide"&&<>
       <path d="M91 245 160 144 245 225 323 110 413 176" stroke="currentColor" strokeWidth="2"/>
@@ -39,7 +39,7 @@ export function SkincareIngredientExplorer({ingredients,visuals}:{ingredients:{n
     <div className="skin-formula-art-panel" id={panelId} role="region" aria-label="Ingredient spotlight" aria-live="polite">
       <div className="skin-art-topline"><span>INGREDIENT SPOTLIGHT</span><span>0{selected+1} / 0{ingredients.length}</span></div>
       <div className="skin-art-stage"><IngredientArtwork visual={active}/></div>
-      <div className="skin-art-caption"><span>{active.kind==="molecule"?"MOLECULAR STRUCTURE":"INGREDIENT ROLE / ILLUSTRATION"}</span><strong>{active.artLabel}</strong></div>
+      <div className="skin-art-caption"><span>{active.kind==="molecule"?"MOLECULAR STRUCTURE":"INGREDIENT ROLE"}</span><strong>{active.artLabel}</strong></div>
       <div className="skin-art-detail"><h3>{ingredient.name}</h3><p>{ingredient.detail}</p></div>
     </div>
     <div className="skin-formula-plus" aria-hidden="true"><span/><Plus size={26} strokeWidth={1}/><span/></div>

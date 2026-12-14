@@ -10,17 +10,15 @@ import {ProductGallery} from '../../app/product-gallery';
 afterEach(cleanup);
 describe('new-only media integration',()=>{
  for(const product of newSkincareProducts){
-  it(`${product.id} renders its accepted packshot, visible honest texture caption and all comparison sizes`,()=>{
+  it(`${product.id} renders its accepted packshot, texture imagery without unsolicited disclaimers and all comparison sizes`,()=>{
    const {container}=render(React.createElement(React.Fragment,null,
     React.createElement(ProductGallery,{product}),
     React.createElement(SkincareProductStory,{product,comparison:newSkincareProducts})));
    expect(container.querySelector('.visual-pack img')?.getAttribute('src')).toBe(product.image);
-   expect(container.querySelector('.product-preview-note')?.textContent).toBe('Main packshot: AI-generated packaging visualization based on approved artwork and supplier container references; not a supplier photograph.');
-   expect(container.querySelector('.visual-pack img')?.getAttribute('alt')).toContain('AI-generated packaging visualization');
+   expect(container.querySelector('.product-preview-note')).toBeNull();
+   expect(container.querySelector('.visual-pack img')?.getAttribute('alt')).toBe(`IQON ${product.name} packaging, ${product.size}`);
    expect(container.querySelector('.skin-benefits-photo img')?.getAttribute('src')).toBe(newSkincareImage(product.id,'texture'));
-   const caption=container.querySelector('.skin-benefits-photo figcaption')!;
-   expect(caption.textContent).toBe('Illustrative texture study, not the finished formula');
-   expect(caption.classList.contains('sr-only')).toBe(false);
+   expect(container.querySelector('.skin-benefits-photo figcaption')).toBeNull();
    expect(container.querySelector('.skin-photo-label')?.textContent).toBe('TEXTURE STUDY');
    expect(Array.from(container.querySelectorAll('.skin-compare-product p span')).map(el=>el.textContent)).toEqual(newSkincareProducts.map(p=>p.size));
    expect(container.querySelector('.skin-application-photo img')?.getAttribute('src')).toBe(newSkincareImage(product.id,'editorial'));
@@ -28,16 +26,16 @@ describe('new-only media integration',()=>{
    for(const selector of ['.visual-editorial img','.skin-application-photo img']){
     const image=container.querySelector(selector)!;
     expect(image.getAttribute('src')).toBe(`/images/skincare/new-products-only/${product.id}/editorial.webp`);
-    expect(image.getAttribute('alt')).toBe(`IQON ${product.name} packaging beside an empty glass cylinder on a light grey surface — CGI visualization`);
+    expect(image.getAttribute('alt')).toBe(`IQON ${product.name} packaging beside an empty glass cylinder on a light grey surface`);
    }
-   expect(container.innerHTML).not.toMatch(/image pending|editorial\.svg/i);
+   expect(container.innerHTML).not.toMatch(/image pending|editorial\.svg|illustrat|not verification|not a supplier photograph|not the finished formula|CGI visualization|AI-generated packaging/i);
   });
  }
- it('keeps supplement galleries unchanged and distinguishes skincare image provenance',()=>{
+ it('renders no unsolicited gallery preview disclaimers for supplements or skincare',()=>{
   for(const product of products){
    const {container}=render(React.createElement(ProductGallery,{product}));
-   if(product.category==='supplements')expect(container.querySelector('.product-preview-note')).toBeNull();
-   else expect(container.querySelector('.product-preview-note')?.textContent).toMatch(/not a supplier photograph|not verification/);
+   expect(container.querySelector('.product-preview-note')).toBeNull();
+   expect(container.innerHTML).not.toMatch(/illustrat|not verification|not a supplier photograph|CGI visualization|AI-generated packaging/i);
    cleanup();
   }
  });
