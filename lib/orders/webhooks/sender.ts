@@ -17,6 +17,7 @@ export interface OutgoingEmail {
   idempotencyKey: string;
   replyTo?: string;
   tag: string;
+  headers?: Record<string, string>;
 }
 
 export type SendOutcome =
@@ -97,6 +98,7 @@ export function resendSender(env: Env = process.env, client?: ResendLike): Email
               html: message.html,
               text: message.text,
               ...(message.replyTo ? { replyTo: message.replyTo } : {}),
+              ...(message.headers ? { headers: message.headers } : {}),
               tags: [{ name: "category", value: message.tag }],
             },
             { idempotencyKey: message.idempotencyKey },

@@ -1,0 +1,158 @@
+/**
+ * One-off backfill for past eligible IQON Daily orders.
+ *
+ * Defaults strictly to `dryRun: true` and returns counts only (zero customer PII).
+ * When `dryRun: false` (`--apply` on the CLI), writes `review_backfill` seed rows
+ * into `supplements_transactional_emails` without sending any email directly; the
+ * daily `/api/jobs/review-requests` job then sends them once `REVIEW_REQUESTS_ENABLED=true`.
+ */
+import {
+  DAY_MS,
+  REVIEW_MAX_SHIPMENT_AGE_DAYS,
+  REVIEW_RENEWAL_COOLDOWN_DAYS,
+  hashEmailForSuppression,
+  normalizeCustomerEmail,
+} from "./config";
+import { resolveCatalogProductForLine } from "./eligibility";
+import type { AdminHistoricalOrder } from "./shopify-orders";
+import type { BackfillOrderSeed, ReviewDataStore } from "./store";
+
+export interface BackfillOptions {
+  dryRun?: boolean; // defaults to true!
+  sinceDays?: number;
+  now?: Date;
+  reviewStore: ReviewDataStore;
+  fetchHistoricalOrders: (opts: { sinceDate: Date; maxOrders?: number }) => Promise<AdminHistoricalOrder[]>;
+  maxOrders?: number;
+}
+
+export interface BackfillCountsReport {
+  dryRun: boolean;
+  sinceDays: number;
+  scannedShopifyOrders: number;
+  existingLedgerCandidates: number;
+  eligibleToEnqueue: number;
+  enqueued: number;
+  alreadyInLedger: number;
+  ineligibleByReason: Record<string, number>;
+}
+
+function inc(map: Record<string, number>, key: string) {
+  map[key] = (map[key] ?? 0) + 1;
+}
+
+export async function runReviewBackfill(opts: BackfillOptions): Promise<BackfillCountsReport> {
+  const dryRun = opts.dryRun !== false; // MUST default to true
+  const now = opts.now ?? new Date();
+  const sinceDays = opts.sinceDays ?? REVIEW_MAX_SHIPMENT_AGE_DAYS;
+  const sinceDate = new Date(now.getTime() - sinceDays * DAY_MS);
+  const renewalSince = new Date(now.getTime() - REVIEW_RENEWAL_COOLDOWN_DAYS * DAY_MS);
+
+  const [existingCandidates, recentRequests, historicalOrders] = await Promise.all([
+    opts.reviewStore.listCandidateOrders(sinceDate),
+    opts.reviewStore.listRecentReviewRequests(renewalSince),
+    opts.fetchHistoricalOrders({ sinceDate, maxOrders: opts.maxOrders ?? 500 }),
+  ]);
+
+  const existingOrderIds = new Set(existingCandidates.map((c) => c.orderId));
+  const ineligibleByReason: Record<string, number> = {};
+  let alreadyInLedger = 0;
+  let eligibleToEnqueue = 0;
+  let enqueued = 0;
+
+  for (const order of historicalOrders) {
+    if (existingOrderIds.has(order.orderId)) {
+      alreadyInLedger += 1;
+      continue;
+    }
+    if (order.test) {
+      inc(ineligibleByReason, "test_order");
+      continue;
+    }
+    if (order.cancelled) {
+      inc(ineligibleByReason, "cancelled");
+      continue;
+    }
+    if (order.financialStatus !== "paid" && order.financialStatus !== "partially_refunded") {
+      inc(ineligibleByReason, "refunded_or_unpaid");
+      continue;
+    }
+    if (!order.firstShippedAt) {
+      inc(ineligibleByReason, "unshipped");
+      continue;
+    }
+    if (order.firstShippedAt.getTime() < sinceDate.getTime()) {
+      inc(ineligibleByReason, "older_than_window");
+      continue;
+    }
+    const email = normalizeCustomerEmail(order.email);
+    if (!email) {
+      inc(ineligibleByReason, "invalid_or_missing_email");
+      continue;
+    }
+    const emailHash = hashEmailForSuppression(email);
+    if (await opts.reviewStore.isSuppressed({ orderId: order.orderId, emailHash })) {
+      inc(ineligibleByReason, "unsubscribed");
+      continue;
+    }
+
+    const catalogLines = order.shippedLineItems.filter((line) => Boolean(resolveCatalogProductForLine(line)));
+    if (!catalogLines.length) {
+      inc(ineligibleByReason, "no_eligible_products");
+      continue;
+    }
+
+    if (order.isRenewal) {
+      const cooldownMs = REVIEW_RENEWAL_COOLDOWN_DAYS * DAY_MS;
+      const recentProducts = new Set<string>();
+      for (const req of recentRequests) {
+        if (now.getTime() - req.sentAt.getTime() >= cooldownMs) continue;
+        if (
+          (req.emailHash && req.emailHash === emailHash) ||
+          (order.customerId && req.customerId && req.customerId === order.customerId)
+        ) {
+          for (const pid of req.productIds) recentProducts.add(pid);
+        }
+      }
+      const remaining = catalogLines.filter((line) => {
+        const p = resolveCatalogProductForLine(line);
+        return p && !recentProducts.has(p.id);
+      });
+      if (!remaining.length) {
+        inc(ineligibleByReason, "renewal_cooldown_120d");
+        continue;
+      }
+    }
+
+    eligibleToEnqueue += 1;
+
+    if (!dryRun) {
+      const seed: BackfillOrderSeed = {
+        orderId: order.orderId,
+        orderName: order.orderName,
+        email,
+        customerId: order.customerId,
+        firstName: order.firstName,
+        fullName: order.fullName,
+        test: false,
+        isRenewal: order.isRenewal,
+        firstShippedAt: order.firstShippedAt.toISOString(),
+        lineItems: catalogLines,
+      };
+      const status = await opts.reviewStore.enqueueBackfillOrder(seed);
+      if (status === "enqueued") enqueued += 1;
+      else alreadyInLedger += 1;
+    }
+  }
+
+  return {
+    dryRun,
+    sinceDays,
+    scannedShopifyOrders: historicalOrders.length,
+    existingLedgerCandidates: existingCandidates.length,
+    eligibleToEnqueue,
+    enqueued,
+    alreadyInLedger,
+    ineligibleByReason,
+  };
+}

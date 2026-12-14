@@ -1,0 +1,583 @@
+import type { PrismaClient } from "@prisma/client";
+import type { EmailLineItem, OrderSnapshot, ShipmentDetails } from "../orders/emails/types";
+import type { EmailStatus, ShipmentLedgerSnapshot } from "../orders/webhooks/store";
+import { formatDefaultDisplayName, hashEmailForSuppression, normalizeCustomerEmail } from "./config";
+
+export type ReviewStatus = "pending" | "published" | "rejected";
+
+/**
+ * FTC 16 CFR Part 465 compliant objective rejection reasons only.
+ * Sentiment, star rating, or product dissatisfaction are never valid rejection reasons.
+ */
+export const OBJECTIVE_REJECTION_REASONS = [
+  "profanity_or_harassment",
+  "personal_data",
+  "off_topic",
+  "spam",
+  "disease_or_medical_claim",
+] as const;
+
+export type ModerationRejectionReason = (typeof OBJECTIVE_REJECTION_REASONS)[number];
+
+export function isObjectiveRejectionReason(value: unknown): value is ModerationRejectionReason {
+  return typeof value === "string" && (OBJECTIVE_REJECTION_REASONS as readonly string[]).includes(value);
+}
+
+export interface StoredProductReview {
+  id: string;
+  productId: string;
+  orderId: string;
+  rating: number;
+  title: string;
+  body: string;
+  displayName: string;
+  verifiedPurchase: boolean;
+  status: ReviewStatus;
+  moderationFlags: string[];
+  rejectionReason: string | null;
+  publishedAt: Date | null;
+  moderatedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface UpsertReviewInput {
+  orderId: string;
+  productId: string;
+  rating: number;
+  title: string;
+  body: string;
+  displayName: string;
+  status: "published" | "pending";
+  moderationFlags: string[];
+}
+
+export type UpsertReviewResult =
+  | { outcome: "created" | "updated" | "unchanged"; review: StoredProductReview }
+  | { outcome: "locked_rejected"; review: StoredProductReview };
+
+/** Stored in supplements_transactional_emails.snapshot for review_request and review_reminder rows. */
+export interface ReviewEmailLedgerSnapshot {
+  orderId: string;
+  orderName: string;
+  email: string;
+  emailHash: string;
+  customerId?: string | null;
+  firstName: string | null;
+  defaultDisplayName: string;
+  productIds: string[];
+  products: {
+    productId: string;
+    title: string;
+    variantTitle: string | null;
+    imageUrl: string | null;
+  }[];
+  /** Present once rendered so uncertain retries replay the exact body for Resend's 24h key window. */
+  rendered?: {
+    subject: string;
+    preheader: string;
+    html: string;
+    text: string;
+    unsubscribeApiUrl: string;
+  };
+}
+
+/** Stored in supplements_transactional_emails (kind = "review_backfill") when backfilling pre-webhook orders. */
+export interface BackfillOrderSeed {
+  orderId: string;
+  orderName: string;
+  email: string;
+  customerId?: string | null;
+  firstName: string | null;
+  fullName: string | null;
+  test: boolean;
+  isRenewal: boolean;
+  firstShippedAt: string; // ISO UTC timestamp
+  lineItems: EmailLineItem[];
+}
+
+export interface LedgerEmailState {
+  status: EmailStatus;
+  lastError: string | null;
+  sentAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  sendUncertain: boolean;
+  snapshot: unknown;
+}
+
+export interface LedgerOrderCandidate {
+  orderId: string;
+  orderConfirmation: LedgerEmailState | null;
+  shipments: LedgerEmailState[];
+  backfillSeed: BackfillOrderSeed | null;
+  reviewRequest: LedgerEmailState | null;
+  reviewReminder: LedgerEmailState | null;
+}
+
+export interface RecentReviewRequestRecord {
+  orderId: string;
+  emailHash: string | null;
+  customerId: string | null;
+  productIds: string[];
+  sentAt: Date;
+  status: EmailStatus;
+}
+
+export interface OrderRecipientContext {
+  orderId: string;
+  email: string | null;
+  emailHash: string | null;
+  firstName: string | null;
+  fullName: string | null;
+  defaultDisplayName: string;
+}
+
+export interface RateLimitCheck {
+  allowed: boolean;
+  remaining: number;
+  retryAfterSec: number;
+}
+
+export interface ReviewDataStore {
+  upsertReview(input: UpsertReviewInput): Promise<UpsertReviewResult>;
+  listReviewsForOrder(orderId: string): Promise<StoredProductReview[]>;
+  hasAnyReviewForOrder(orderId: string): Promise<boolean>;
+  listPublishedReviews(opts?: { productId?: string; productIds?: string[]; limit?: number }): Promise<StoredProductReview[]>;
+  listModerationQueue(opts?: { status?: ReviewStatus; limit?: number }): Promise<StoredProductReview[]>;
+  approveReview(id: string): Promise<StoredProductReview | null>;
+  rejectReview(id: string, reason: ModerationRejectionReason): Promise<StoredProductReview | null>;
+  suppressReviewEmails(input: { orderId: string; emailHash?: string | null; source: string }): Promise<void>;
+  isSuppressed(input: { orderId: string; emailHash?: string | null }): Promise<boolean>;
+  checkRateLimit(key: string, maxCount: number, windowMs: number): Promise<RateLimitCheck>;
+  listCandidateOrders(sinceDate: Date): Promise<LedgerOrderCandidate[]>;
+  listRecentReviewRequests(sinceDate: Date): Promise<RecentReviewRequestRecord[]>;
+  getOrderRecipientContext(orderId: string): Promise<OrderRecipientContext | null>;
+  enqueueBackfillOrder(seed: BackfillOrderSeed): Promise<"enqueued" | "already_exists">;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return !!error && typeof error === "object" && (error as { code?: string }).code === "P2002";
+}
+
+function parseFlags(raw: unknown): string[] {
+  return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+}
+
+function mapPrismaReview(row: {
+  id: string;
+  productId: string;
+  orderId: string;
+  rating: number;
+  title: string;
+  body: string;
+  displayName: string;
+  verifiedPurchase: boolean;
+  status: string;
+  moderationFlags: unknown;
+  rejectionReason: string | null;
+  publishedAt: Date | null;
+  moderatedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}): StoredProductReview {
+  return {
+    id: row.id,
+    productId: row.productId,
+    orderId: row.orderId,
+    rating: row.rating,
+    title: row.title,
+    body: row.body,
+    displayName: row.displayName,
+    verifiedPurchase: row.verifiedPurchase,
+    status: row.status as ReviewStatus,
+    moderationFlags: parseFlags(row.moderationFlags),
+    rejectionReason: row.rejectionReason,
+    publishedAt: row.publishedAt,
+    moderatedAt: row.moderatedAt,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+function extractRecipientFromSnapshots(
+  orderId: string,
+  snapshots: { kind: string; snapshot: unknown }[],
+): OrderRecipientContext | null {
+  if (!snapshots.length) return null;
+  let email: string | null = null;
+  let emailHash: string | null = null;
+  let firstName: string | null = null;
+  let fullName: string | null = null;
+  let explicitDisplay: string | null = null;
+
+  for (const { kind, snapshot } of snapshots) {
+    if (!snapshot || typeof snapshot !== "object") continue;
+    if (kind === "review_request" || kind === "review_reminder") {
+      const s = snapshot as Partial<ReviewEmailLedgerSnapshot>;
+      email ??= normalizeCustomerEmail(s.email);
+      if (typeof s.emailHash === "string" && s.emailHash) emailHash ??= s.emailHash;
+      if (typeof s.firstName === "string" && s.firstName) firstName ??= s.firstName;
+      if (typeof s.defaultDisplayName === "string" && s.defaultDisplayName) explicitDisplay ??= s.defaultDisplayName;
+    } else if (kind === "order_confirmation") {
+      const s = snapshot as Partial<OrderSnapshot>;
+      email ??= normalizeCustomerEmail(s.email);
+      if (typeof s.firstName === "string" && s.firstName) firstName ??= s.firstName;
+      if (s.shippingAddress?.name) fullName ??= s.shippingAddress.name;
+    } else if (kind === "shipping_confirmation") {
+      const s = (snapshot as Partial<ShipmentLedgerSnapshot>)?.shipment as Partial<ShipmentDetails> | undefined;
+      if (s && typeof s === "object") {
+        email ??= normalizeCustomerEmail(s.email);
+        if (typeof s.firstName === "string" && s.firstName) firstName ??= s.firstName;
+        if (s.shippingAddress?.name) fullName ??= s.shippingAddress.name;
+      }
+    } else if (kind === "review_backfill") {
+      const s = snapshot as Partial<BackfillOrderSeed>;
+      email ??= normalizeCustomerEmail(s.email);
+      if (typeof s.firstName === "string" && s.firstName) firstName ??= s.firstName;
+      if (typeof s.fullName === "string" && s.fullName) fullName ??= s.fullName;
+    }
+  }
+
+  if (email && !emailHash) emailHash = hashEmailForSuppression(email);
+  const defaultDisplayName = explicitDisplay || formatDefaultDisplayName(firstName, fullName);
+  return { orderId, email, emailHash, firstName, fullName, defaultDisplayName };
+}
+
+export function prismaReviewDataStore(
+  prisma: PrismaClient,
+  now: () => Date = () => new Date(),
+): ReviewDataStore {
+  return {
+    async upsertReview(input) {
+      const at = now();
+      const applyExisting = async (): Promise<UpsertReviewResult | null> => {
+        const existing = await prisma.productReview.findUnique({
+          where: { orderId_productId: { orderId: input.orderId, productId: input.productId } },
+        });
+        if (!existing) return null;
+        if (existing.status === "rejected" && existing.moderatedAt !== null) {
+          return { outcome: "locked_rejected", review: mapPrismaReview(existing) };
+        }
+        if (
+          existing.rating === input.rating &&
+          existing.title === input.title &&
+          existing.body === input.body &&
+          existing.displayName === input.displayName
+        ) {
+          return { outcome: "unchanged", review: mapPrismaReview(existing) };
+        }
+        const updated = await prisma.productReview.update({
+          where: { id: existing.id },
+          data: {
+            rating: input.rating,
+            title: input.title,
+            body: input.body,
+            displayName: input.displayName,
+            status: input.status,
+            moderationFlags: input.moderationFlags,
+            rejectionReason: null,
+            moderatedAt: null,
+            publishedAt: input.status === "published" ? existing.publishedAt ?? at : null,
+            updatedAt: at,
+          },
+        });
+        return { outcome: "updated", review: mapPrismaReview(updated) };
+      };
+
+      const pre = await applyExisting();
+      if (pre) return pre;
+
+      try {
+        const created = await prisma.productReview.create({
+          data: {
+            orderId: input.orderId,
+            productId: input.productId,
+            rating: input.rating,
+            title: input.title,
+            body: input.body,
+            displayName: input.displayName,
+            verifiedPurchase: true,
+            status: input.status,
+            moderationFlags: input.moderationFlags,
+            publishedAt: input.status === "published" ? at : null,
+            createdAt: at,
+            updatedAt: at,
+          },
+        });
+        return { outcome: "created", review: mapPrismaReview(created) };
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        const raced = await applyExisting();
+        if (raced) return raced;
+        throw error;
+      }
+    },
+
+    async listReviewsForOrder(orderId) {
+      const rows = await prisma.productReview.findMany({
+        where: { orderId },
+        orderBy: { createdAt: "asc" },
+      });
+      return rows.map(mapPrismaReview);
+    },
+
+    async hasAnyReviewForOrder(orderId) {
+      const count = await prisma.productReview.count({ where: { orderId } });
+      return count > 0;
+    },
+
+    async listPublishedReviews(opts = {}) {
+      const where: Record<string, unknown> = { status: "published" };
+      if (opts.productId) where.productId = opts.productId;
+      else if (opts.productIds) where.productId = { in: opts.productIds };
+      const rows = await prisma.productReview.findMany({
+        where,
+        orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }],
+        take: opts.limit ?? 200,
+      });
+      return rows.map(mapPrismaReview);
+    },
+
+    async listModerationQueue(opts = {}) {
+      const rows = await prisma.productReview.findMany({
+        where: opts.status ? { status: opts.status } : undefined,
+        orderBy: { createdAt: "asc" },
+        take: opts.limit ?? 200,
+      });
+      return rows.map(mapPrismaReview);
+    },
+
+    async approveReview(id) {
+      const at = now();
+      const existing = await prisma.productReview.findUnique({ where: { id } });
+      if (!existing) return null;
+      const updated = await prisma.productReview.update({
+        where: { id },
+        data: {
+          status: "published",
+          rejectionReason: null,
+          publishedAt: existing.publishedAt ?? at,
+          moderatedAt: at,
+          updatedAt: at,
+        },
+      });
+      return mapPrismaReview(updated);
+    },
+
+    async rejectReview(id, reason) {
+      const at = now();
+      const existing = await prisma.productReview.findUnique({ where: { id } });
+      if (!existing) return null;
+      const updated = await prisma.productReview.update({
+        where: { id },
+        data: {
+          status: "rejected",
+          rejectionReason: reason,
+          publishedAt: null,
+          moderatedAt: at,
+          updatedAt: at,
+        },
+      });
+      return mapPrismaReview(updated);
+    },
+
+    async suppressReviewEmails({ orderId, emailHash, source }) {
+      const at = now();
+      const keys = [`order:${orderId}`, ...(emailHash ? [`email:${emailHash}`] : [])];
+      for (const scopeKey of keys) {
+        await prisma.reviewEmailSuppression.upsert({
+          where: { scopeKey },
+          create: { scopeKey, source, createdAt: at },
+          update: {},
+        });
+      }
+    },
+
+    async isSuppressed({ orderId, emailHash }) {
+      const keys = [`order:${orderId}`, ...(emailHash ? [`email:${emailHash}`] : [])];
+      const count = await prisma.reviewEmailSuppression.count({
+        where: { scopeKey: { in: keys } },
+      });
+      return count > 0;
+    },
+
+    async checkRateLimit(key, maxCount, windowMs) {
+      const at = now();
+      const nextExpiry = new Date(at.getTime() + windowMs);
+      // Opportunistically clear expired rows occasionally without blocking on errors.
+      await prisma.reviewRateLimit.deleteMany({ where: { key, expiresAt: { lte: at } } });
+      try {
+        await prisma.reviewRateLimit.create({
+          data: { key, count: 1, expiresAt: nextExpiry },
+        });
+        return { allowed: true, remaining: Math.max(0, maxCount - 1), retryAfterSec: 0 };
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+      }
+      const updated = await prisma.reviewRateLimit.update({
+        where: { key },
+        data: { count: { increment: 1 } },
+      });
+      if (updated.expiresAt.getTime() <= at.getTime()) {
+        const reset = await prisma.reviewRateLimit.update({
+          where: { key },
+          data: { count: 1, expiresAt: nextExpiry },
+        });
+        return { allowed: reset.count <= maxCount, remaining: Math.max(0, maxCount - reset.count), retryAfterSec: 0 };
+      }
+      const allowed = updated.count <= maxCount;
+      const retryAfterSec = allowed ? 0 : Math.max(1, Math.ceil((updated.expiresAt.getTime() - at.getTime()) / 1000));
+      return { allowed, remaining: Math.max(0, maxCount - updated.count), retryAfterSec };
+    },
+
+    async listCandidateOrders(sinceDate) {
+      // Find all orderIds with a shipment or backfill seed within the lookback window,
+      // plus any orderIds with a sent review_request awaiting a reminder.
+      const triggerRows = await prisma.transactionalEmail.findMany({
+        where: {
+          OR: [
+            { kind: "shipping_confirmation", status: { in: ["sent", "sent_unconfirmed"] }, createdAt: { gte: sinceDate } },
+            { kind: "review_backfill", createdAt: { gte: sinceDate } },
+            { kind: "review_request", status: { in: ["sent", "sent_unconfirmed", "failed", "sending"] }, createdAt: { gte: sinceDate } },
+          ],
+        },
+        select: { orderId: true },
+        take: 1000,
+      });
+      const orderIds = [...new Set(triggerRows.map((r) => r.orderId).filter((id): id is string => !!id))];
+      if (!orderIds.length) return [];
+
+      const allRows = await prisma.transactionalEmail.findMany({
+        where: { orderId: { in: orderIds } },
+        orderBy: { createdAt: "asc" },
+      });
+
+      return groupLedgerCandidates(orderIds, allRows.map((row) => ({
+        kind: row.kind,
+        orderId: row.orderId ?? "",
+        status: row.status as EmailStatus,
+        lastError: row.lastError,
+        sentAt: row.sentAt,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        sendUncertain: row.sendUncertain,
+        snapshot: row.snapshot,
+      })));
+    },
+
+    async listRecentReviewRequests(sinceDate) {
+      const rows = await prisma.transactionalEmail.findMany({
+        where: {
+          kind: "review_request",
+          status: { in: ["sent", "sending", "sent_unconfirmed"] },
+          createdAt: { gte: sinceDate },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 2000,
+      });
+      return rows.map((row) => {
+        const snap = (row.snapshot ?? {}) as Partial<ReviewEmailLedgerSnapshot>;
+        const normalizedEmail = normalizeCustomerEmail(snap.email);
+        const emailHash =
+          (typeof snap.emailHash === "string" && snap.emailHash) ||
+          (normalizedEmail ? hashEmailForSuppression(normalizedEmail) : null);
+        return {
+          orderId: row.orderId ?? row.dedupeKey,
+          emailHash,
+          customerId: typeof snap.customerId === "string" ? snap.customerId : null,
+          productIds: Array.isArray(snap.productIds) ? snap.productIds.filter((p): p is string => typeof p === "string") : [],
+          sentAt: row.sentAt ?? row.createdAt,
+          status: row.status as EmailStatus,
+        };
+      });
+    },
+
+    async getOrderRecipientContext(orderId) {
+      const rows = await prisma.transactionalEmail.findMany({
+        where: { orderId },
+        select: { kind: true, snapshot: true },
+        orderBy: { createdAt: "desc" },
+      });
+      return extractRecipientFromSnapshots(orderId, rows);
+    },
+
+    async enqueueBackfillOrder(seed) {
+      const at = now();
+      const existing = await prisma.transactionalEmail.findFirst({
+        where: {
+          orderId: seed.orderId,
+          kind: { in: ["shipping_confirmation", "review_backfill", "review_request"] },
+        },
+        select: { id: true },
+      });
+      if (existing) return "already_exists";
+      try {
+        await prisma.transactionalEmail.create({
+          data: {
+            kind: "review_backfill",
+            dedupeKey: seed.orderId,
+            orderId: seed.orderId,
+            status: "skipped",
+            attempts: 1,
+            lastError: "backfill_seed",
+            snapshot: JSON.parse(JSON.stringify(seed)) as object,
+            createdAt: at,
+          },
+        });
+        return "enqueued";
+      } catch (error) {
+        if (isUniqueViolation(error)) return "already_exists";
+        throw error;
+      }
+    },
+  };
+}
+
+export interface RawLedgerEntry {
+  kind: string;
+  orderId: string;
+  status: EmailStatus;
+  lastError: string | null;
+  sentAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  sendUncertain: boolean;
+  snapshot: unknown;
+}
+
+export function groupLedgerCandidates(orderIds: string[], entries: RawLedgerEntry[]): LedgerOrderCandidate[] {
+  const byOrder = new Map<string, LedgerOrderCandidate>();
+  for (const orderId of orderIds) {
+    byOrder.set(orderId, {
+      orderId,
+      orderConfirmation: null,
+      shipments: [],
+      backfillSeed: null,
+      reviewRequest: null,
+      reviewReminder: null,
+    });
+  }
+  for (const row of entries) {
+    const bucket = byOrder.get(row.orderId);
+    if (!bucket) continue;
+    const state: LedgerEmailState = {
+      status: row.status,
+      lastError: row.lastError,
+      sentAt: row.sentAt,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+      sendUncertain: row.sendUncertain,
+      snapshot: row.snapshot,
+    };
+    if (row.kind === "order_confirmation") bucket.orderConfirmation = state;
+    else if (row.kind === "shipping_confirmation") bucket.shipments.push(state);
+    else if (row.kind === "review_backfill" && row.snapshot && typeof row.snapshot === "object") {
+      bucket.backfillSeed = row.snapshot as BackfillOrderSeed;
+    } else if (row.kind === "review_request") bucket.reviewRequest = state;
+    else if (row.kind === "review_reminder") bucket.reviewReminder = state;
+  }
+  return [...byOrder.values()];
+}
+
+export { extractRecipientFromSnapshots };
