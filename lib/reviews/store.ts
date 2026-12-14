@@ -161,9 +161,15 @@ export interface ReviewDataStore {
   recordReviewSendingEnabled(at: Date): Promise<Date>;
   listRecentReviewRequests(sinceDate: Date): Promise<RecentReviewRequestRecord[]>;
   getOrderRecipientContext(orderId: string): Promise<OrderRecipientContext | null>;
-  enqueueBackfillOrder(seed: BackfillOrderSeed): Promise<"enqueued" | "already_exists">;
-  /** Subset of `orderIds` that already has a shipment, backfill seed or review_request ledger row. */
-  findOrdersInLedger(orderIds: string[]): Promise<Set<string>>;
+  /**
+   * Writes a `review_backfill` seed unless the order is already handled
+   * (`ordersHandledWithoutBackfill`). In the same transaction it deletes a placeholder
+   * `review_request` skipped only as `shipped_before_enable`, so the order is scanned and
+   * evaluated again. Returns "enqueued" when it seeded or re-armed the order.
+   */
+  enqueueBackfillOrder(seed: BackfillOrderSeed, backlogCutoff: Date | null): Promise<"enqueued" | "already_exists">;
+  /** Subset of `orderIds` the review lifecycle already handles without a seed (see `ordersHandledWithoutBackfill`). */
+  findOrdersInLedger(orderIds: string[], backlogCutoff: Date | null): Promise<Set<string>>;
 }
 
 /** Max distinct orders scanned per job run. */
@@ -174,6 +180,58 @@ export const CANDIDATE_SCAN_LIMIT = 1000;
  */
 export const REVIEW_ENABLED_MARKER_KIND = "review_requests_enabled";
 export const REVIEW_ENABLED_MARKER_KEY = "first_enabled";
+
+/** `review_request.last_error` of the terminal skip given to pre-enable backlog orders. */
+export const BACKLOG_SKIP_REASON = "shipped_before_enable";
+
+export type BackfillLedgerRow = {
+  orderId: string | null;
+  kind: string;
+  status: string;
+  lastError: string | null;
+  sentAt: Date | null;
+  createdAt: Date;
+};
+
+const BACKFILL_LEDGER_KINDS = ["review_backfill", "review_request", "shipping_confirmation"];
+
+function isBacklogPlaceholder(row: BackfillLedgerRow): boolean {
+  return row.kind === "review_request" && row.status === "skipped" && row.lastError === BACKLOG_SKIP_REASON;
+}
+
+/**
+ * Orders (among `rows`' order ids) whose review lifecycle needs no backfill seed:
+ *  - a `review_request` row other than the `shipped_before_enable` placeholder skip, or
+ *  - no placeholder, and either a `review_backfill` seed or an EARLIEST delivered shipment at or
+ *    after the backlog cutoff (the job uses the earliest shipment, so a later part-shipment
+ *    after the cutoff does not make a pre-cutoff order "handled").
+ * Pre-cutoff webhook shipments therefore never block seeding, and a placeholder always lets
+ * backfill re-arm the order (including one that already has a seed after a backfill/job race).
+ */
+export function ordersHandledWithoutBackfill(rows: BackfillLedgerRow[], backlogCutoff: Date | null): Set<string> {
+  type Facts = { request: boolean; placeholder: boolean; seed: boolean; firstShippedMs: number | null };
+  const byOrder = new Map<string, Facts>();
+  for (const row of rows) {
+    if (!row.orderId) continue;
+    const f = byOrder.get(row.orderId) ?? { request: false, placeholder: false, seed: false, firstShippedMs: null };
+    byOrder.set(row.orderId, f);
+    if (row.kind === "review_backfill") f.seed = true;
+    else if (row.kind === "review_request") {
+      if (isBacklogPlaceholder(row)) f.placeholder = true;
+      else f.request = true;
+    } else if (row.kind === "shipping_confirmation" && (row.status === "sent" || row.status === "sent_unconfirmed")) {
+      const ms = (row.sentAt ?? row.createdAt).getTime();
+      if (f.firstShippedMs === null || ms < f.firstShippedMs) f.firstShippedMs = ms;
+    }
+  }
+  const handled = new Set<string>();
+  for (const [orderId, f] of byOrder) {
+    const shippedAfterCutoff =
+      backlogCutoff !== null && f.firstShippedMs !== null && f.firstShippedMs >= backlogCutoff.getTime();
+    if (f.request || (!f.placeholder && (f.seed || shippedAfterCutoff))) handled.add(orderId);
+  }
+  return handled;
+}
 
 function isUniqueViolation(error: unknown): boolean {
   return !!error && typeof error === "object" && (error as { code?: string }).code === "P2002";
@@ -568,44 +626,54 @@ export function prismaReviewDataStore(
       return extractRecipientFromSnapshots(orderId, rows);
     },
 
-    async findOrdersInLedger(orderIds) {
+    async findOrdersInLedger(orderIds, backlogCutoff) {
       if (!orderIds.length) return new Set<string>();
       const rows = await prisma.transactionalEmail.findMany({
-        where: {
-          orderId: { in: orderIds },
-          kind: { in: ["shipping_confirmation", "review_backfill", "review_request"] },
-        },
-        select: { orderId: true },
-        distinct: ["orderId"],
+        where: { orderId: { in: orderIds }, kind: { in: BACKFILL_LEDGER_KINDS } },
+        select: { orderId: true, kind: true, status: true, lastError: true, sentAt: true, createdAt: true },
       });
-      return new Set(rows.map((r) => r.orderId).filter((id): id is string => !!id));
+      return ordersHandledWithoutBackfill(rows, backlogCutoff);
     },
 
-    async enqueueBackfillOrder(seed) {
+    async enqueueBackfillOrder(seed, backlogCutoff) {
       const at = now();
-      const existing = await prisma.transactionalEmail.findFirst({
-        where: {
-          orderId: seed.orderId,
-          kind: { in: ["shipping_confirmation", "review_backfill", "review_request"] },
-        },
-        select: { id: true },
-      });
-      if (existing) return "already_exists";
       try {
-        await prisma.transactionalEmail.create({
-          data: {
-            kind: "review_backfill",
-            dedupeKey: seed.orderId,
-            orderId: seed.orderId,
-            status: "skipped",
-            attempts: 1,
-            lastError: "backfill_seed",
-            snapshot: JSON.parse(JSON.stringify(seed)) as object,
-            createdAt: at,
-          },
+        return await prisma.$transaction(async (tx) => {
+          const rows = await tx.transactionalEmail.findMany({
+            where: { orderId: seed.orderId, kind: { in: BACKFILL_LEDGER_KINDS } },
+            select: { orderId: true, kind: true, status: true, lastError: true, sentAt: true, createdAt: true },
+          });
+          if (ordersHandledWithoutBackfill(rows, backlogCutoff).has(seed.orderId)) return "already_exists" as const;
+          // Re-arm the order: drop the placeholder skip so the candidate scan and eligibility see it again.
+          await tx.transactionalEmail.deleteMany({
+            where: {
+              kind: "review_request",
+              dedupeKey: seed.orderId,
+              orderId: seed.orderId,
+              status: "skipped",
+              lastError: BACKLOG_SKIP_REASON,
+            },
+          });
+          // A seed may already exist if a cron run wrote the placeholder after an earlier seed
+          // (backfill/job race); removing the placeholder is then the whole repair.
+          if (!rows.some((r) => r.kind === "review_backfill")) {
+            await tx.transactionalEmail.create({
+              data: {
+                kind: "review_backfill",
+                dedupeKey: seed.orderId,
+                orderId: seed.orderId,
+                status: "skipped",
+                attempts: 1,
+                lastError: "backfill_seed",
+                snapshot: JSON.parse(JSON.stringify(seed)) as object,
+                createdAt: at,
+              },
+            });
+          }
+          return "enqueued" as const;
         });
-        return "enqueued";
       } catch (error) {
+        // A concurrent seed for the same order rolls this transaction back (placeholder kept).
         if (isUniqueViolation(error)) return "already_exists";
         throw error;
       }

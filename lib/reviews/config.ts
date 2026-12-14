@@ -45,6 +45,33 @@ export function isReviewRequestsEnabled(env: Env = process.env): boolean {
   return env.REVIEW_REQUESTS_ENABLED?.trim() === "true";
 }
 
+/**
+ * Grace before the first live run inside which shipments are NOT pre-enable backlog. The cron
+ * runs once a day, so the owner's flip of REVIEW_REQUESTS_ENABLED precedes the first live run
+ * (the recorded marker) by up to ~24h; 48h also covers one missed or failed daily run.
+ */
+export const REVIEW_ENABLE_GRACE_MS = 48 * 60 * 60 * 1000;
+
+/** How far before the first live run an explicit REVIEW_REQUESTS_ENABLED_AT may reach (typo guard). */
+export const REVIEW_ENABLED_AT_MAX_LEAD_MS = 7 * 24 * 60 * 60 * 1000;
+
+/**
+ * Backlog cutoff: orders first shipped before it are the pre-enable backlog and are only emailed
+ * via an explicit `review_backfill` seed. It must never be later than the moment the owner
+ * enabled sending: the first live run minus REVIEW_ENABLE_GRACE_MS, or, when the optional
+ * REVIEW_REQUESTS_ENABLED_AT (ISO timestamp of the flip) is valid, that value clamped to
+ * [first live run - 7d, first live run] so a typo cannot release the whole backlog.
+ * Null before the first live run (nothing has been enabled yet).
+ */
+export function reviewBacklogCutoff(firstLiveRunAt: Date | null, env: Env = process.env): Date | null {
+  if (!firstLiveRunAt) return null;
+  const markerMs = firstLiveRunAt.getTime();
+  const raw = env.REVIEW_REQUESTS_ENABLED_AT?.trim();
+  const explicitMs = raw ? Date.parse(raw) : Number.NaN;
+  if (!Number.isFinite(explicitMs)) return new Date(markerMs - REVIEW_ENABLE_GRACE_MS);
+  return new Date(Math.min(markerMs, Math.max(explicitMs, markerMs - REVIEW_ENABLED_AT_MAX_LEAD_MS)));
+}
+
 /** Server-only HMAC secret for review and unsubscribe tokens. Fails closed (returns null) when missing or weak. */
 export function reviewTokenSecret(env: Env = process.env): string | null {
   const secret = env.REVIEW_TOKEN_SECRET?.trim();

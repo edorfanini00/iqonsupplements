@@ -16,9 +16,16 @@ import {
   validateReviewSubmission,
 } from "../../lib/reviews/moderation";
 import { queryPublishedReviewsFromStore } from "../../lib/reviews/public";
-import type { AdminHistoricalOrder, OrderLiveStatus, OrderStatusLookup } from "../../lib/reviews/shopify-orders";
 import {
+  mapAdminBackfillOrder,
+  type AdminHistoricalOrder,
+  type OrderLiveStatus,
+  type OrderStatusLookup,
+} from "../../lib/reviews/shopify-orders";
+import {
+  BACKLOG_SKIP_REASON,
   groupLedgerCandidates,
+  ordersHandledWithoutBackfill,
   isObjectiveRejectionReason,
   type BackfillOrderSeed,
   type ModerationRejectionReason,
@@ -271,14 +278,11 @@ class MemoryReviewDataStore implements ReviewDataStore {
     return this.sendingEnabledAt;
   }
 
-  async findOrdersInLedger(orderIds: string[]) {
-    const present = new Set<string>();
-    for (const e of this.rawLedgerEntries()) {
-      if (["shipping_confirmation", "review_backfill", "review_request"].includes(e.kind) && orderIds.includes(e.orderId)) {
-        present.add(e.orderId);
-      }
-    }
-    return present;
+  async findOrdersInLedger(orderIds: string[], backlogCutoff: Date | null) {
+    return ordersHandledWithoutBackfill(
+      this.rawLedgerEntries().filter((e) => orderIds.includes(e.orderId)),
+      backlogCutoff,
+    );
   }
 
   async listRecentReviewRequests(sinceDate: Date): Promise<RecentReviewRequestRecord[]> {
@@ -324,14 +328,15 @@ class MemoryReviewDataStore implements ReviewDataStore {
     };
   }
 
-  async enqueueBackfillOrder(seed: BackfillOrderSeed) {
-    if (
-      this.backfills.has(seed.orderId) ||
-      [...this.emailStore.rows.values()].some((r) => r.orderId === seed.orderId && r.kind === "shipping_confirmation")
-    ) {
-      return "already_exists";
+  /** Mirrors the Prisma transaction: same per-order rule, placeholder skip removed, seed added if missing. */
+  async enqueueBackfillOrder(seed: BackfillOrderSeed, backlogCutoff: Date | null) {
+    const rows = this.rawLedgerEntries().filter((e) => e.orderId === seed.orderId);
+    if (ordersHandledWithoutBackfill(rows, backlogCutoff).has(seed.orderId)) return "already_exists";
+    const placeholder = this.emailStore.get("review_request", seed.orderId);
+    if (placeholder?.status === "skipped" && placeholder.lastError === BACKLOG_SKIP_REASON) {
+      this.emailStore.rows.delete(this.emailStore.key("review_request", seed.orderId));
     }
-    this.backfills.set(seed.orderId, { seed, createdAt: this.clock() });
+    if (!this.backfills.has(seed.orderId)) this.backfills.set(seed.orderId, { seed, createdAt: this.clock() });
     return "enqueued";
   }
 }
@@ -1544,4 +1549,299 @@ test("A-N9: rating must be a number or numeric string (boolean true is not a 1-s
   assert.equal(validateReviewSubmission({ ...base, rating: "" }).ok, false);
   assert.equal(validateReviewSubmission({ ...base, rating: 4 }).ok, true);
   assert.equal(validateReviewSubmission({ ...base, rating: "4" }).ok, true);
+});
+
+function historicalOrderFor(orderId: string, shippedAtMs: number, email: string): AdminHistoricalOrder {
+  return {
+    orderId,
+    orderName: `#${orderId}`,
+    email,
+    customerId: null,
+    firstName: "Sam",
+    fullName: "Sam Morgan",
+    test: false,
+    cancelled: false,
+    financialStatus: "paid",
+    isRenewal: false,
+    firstShippedAt: new Date(shippedAtMs),
+    shippedLineItems: [creatineLine(`${orderId}01`)],
+  };
+}
+
+const LIVE_ENV = { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: TOKEN_SECRET };
+
+test("NEW-B1 (a): backfill seeds a webhook-shipped pre-enable order and the first live run sends it", async () => {
+  const T = Date.UTC(2026, 11, 14, 14, 0, 0);
+  const emailStore = new MemoryStore(() => T);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => T);
+  const sender = new FakeSender();
+  // The fulfillment webhook already wrote a shipping_confirmation row 20 days before enable.
+  seedShippedOrder(emailStore, { orderId: "9601", email: "webhook@example.com", shippedAtMs: T - 20 * DAY_MS, titles: ["Creatine Monohydrate"] });
+
+  const report = await runReviewBackfill({
+    dryRun: false,
+    now: new Date(T),
+    reviewStore,
+    fetchHistoricalOrders: async () => [historicalOrderFor("9601", T - 20 * DAY_MS, "webhook@example.com")],
+  });
+  assert.equal(report.alreadyInLedger, 0);
+  assert.equal(report.enqueued, 1);
+
+  const live = await runReviewRequestsJob({
+    env: LIVE_ENV,
+    emailStore,
+    reviewStore,
+    sender,
+    imageLookup: null,
+    orderStatusLookup: paidLookup(),
+    now: () => new Date(T),
+    log: () => {},
+  });
+  const body = live.body as { sentRequests: number; skippedByReason: Record<string, number> };
+  assert.equal(live.status, 200);
+  assert.equal(body.sentRequests, 1);
+  assert.equal(body.skippedByReason["request:shipped_before_enable"], undefined);
+  assert.deepEqual(sender.sent.map((m) => m.idempotencyKey), ["review-request/9601"]);
+  assert.equal(emailStore.get("review_request", "9601")?.status, "sent");
+});
+
+test("NEW-B1 (a2): backfill replaces a shipped_before_enable placeholder skip but keeps every other terminal request", async () => {
+  const T = Date.UTC(2026, 11, 14, 14, 0, 0);
+  let now = T;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  const sender = new FakeSender();
+  seedShippedOrder(emailStore, { orderId: "9621", email: "late@example.com", shippedAtMs: T - 20 * DAY_MS, titles: ["Creatine Monohydrate"] });
+  seedShippedOrder(emailStore, { orderId: "9622", email: "gone@example.com", shippedAtMs: T - 20 * DAY_MS, titles: ["Creatine Monohydrate"] });
+  const deps = () => ({
+    emailStore,
+    reviewStore,
+    sender,
+    imageLookup: null,
+    orderStatusLookup: paidLookup(),
+    now: () => new Date(now),
+    log: () => {},
+  });
+
+  // First live run without a backfill: both are pre-enable backlog and are skipped terminally.
+  await runReviewRequestsJob({ ...deps(), env: LIVE_ENV });
+  assert.equal(emailStore.get("review_request", "9621")?.lastError, "shipped_before_enable");
+  // A request skipped for a real reason (here: cancelled) must stay terminal.
+  Object.assign(emailStore.get("review_request", "9622")!, { lastError: "cancelled" });
+
+  now = T + DAY_MS;
+  const report = await runReviewBackfill({
+    dryRun: false,
+    now: new Date(now),
+    reviewStore,
+    fetchHistoricalOrders: async () => [
+      historicalOrderFor("9621", T - 20 * DAY_MS, "late@example.com"),
+      historicalOrderFor("9622", T - 20 * DAY_MS, "gone@example.com"),
+    ],
+  });
+  assert.equal(report.enqueued, 1);
+  assert.equal(report.alreadyInLedger, 1);
+  assert.equal(emailStore.get("review_request", "9621"), undefined, "placeholder skip removed with the seed");
+  assert.equal(emailStore.get("review_request", "9622")?.lastError, "cancelled");
+
+  const live = await runReviewRequestsJob({ ...deps(), env: LIVE_ENV });
+  assert.equal((live.body as { sentRequests: number }).sentRequests, 1);
+  assert.deepEqual(sender.sent.map((m) => m.idempotencyKey), ["review-request/9621"]);
+});
+
+test("NEW-B1 (b): an order shipped 2h before the first live run is not marked skipped and is sent when due", async () => {
+  const T = Date.UTC(2026, 11, 14, 14, 0, 0);
+  let now = T;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  const sender = new FakeSender();
+  // Shipped after the owner flipped REVIEW_REQUESTS_ENABLED but before the next daily cron run.
+  seedShippedOrder(emailStore, { orderId: "9611", email: "fresh@example.com", shippedAtMs: T - 2 * 3600_000, titles: ["Creatine Monohydrate"] });
+  const deps = () => ({
+    env: LIVE_ENV,
+    emailStore,
+    reviewStore,
+    sender,
+    imageLookup: null,
+    orderStatusLookup: paidLookup(),
+    now: () => new Date(now),
+    log: () => {},
+  });
+
+  const first = await runReviewRequestsJob(deps());
+  const firstBody = first.body as { skippedByReason: Record<string, number> };
+  assert.equal(reviewStore.sendingEnabledAt?.getTime(), T);
+  assert.equal(firstBody.skippedByReason["request:shipped_before_enable"], undefined);
+  assert.equal(firstBody.skippedByReason["request:not_due_yet"], 1);
+  assert.equal(emailStore.get("review_request", "9611"), undefined, "no terminal skip row");
+
+  now = T + 14 * DAY_MS;
+  const due = await runReviewRequestsJob(deps());
+  assert.equal((due.body as { sentRequests: number }).sentRequests, 1);
+  assert.deepEqual(sender.sent.map((m) => m.idempotencyKey), ["review-request/9611"]);
+});
+
+test("NEW-B1: REVIEW_REQUESTS_ENABLED_AT sets the backlog cutoff explicitly but never later than the first live run", async () => {
+  const T = Date.UTC(2026, 11, 14, 14, 0, 0);
+  const run = async (enabledAt: string | undefined, shippedDaysBefore: number) => {
+    // First live run was at T; evaluate 20 days later, when the order is due.
+    const now = T + 20 * DAY_MS;
+    const emailStore = new MemoryStore(() => now);
+    const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+    reviewStore.sendingEnabledAt = new Date(T);
+    seedShippedOrder(emailStore, { orderId: "9631", shippedAtMs: T - shippedDaysBefore * DAY_MS, titles: ["NMN"] });
+    const res = await runReviewRequestsJob({
+      env: { ...LIVE_ENV, ...(enabledAt === undefined ? {} : { REVIEW_REQUESTS_ENABLED_AT: enabledAt }) },
+      emailStore,
+      reviewStore,
+      sender: new FakeSender(),
+      imageLookup: null,
+      orderStatusLookup: paidLookup(),
+      now: () => new Date(now),
+      log: () => {},
+    });
+    return (res.body as { skippedByReason: Record<string, number> }).skippedByReason["request:shipped_before_enable"] ?? 0;
+  };
+  // Default grace: 48h before the first live run.
+  assert.equal(await run(undefined, 1.5), 0);
+  assert.equal(await run(undefined, 3), 1);
+  // Explicit flip time 5 days earlier: an order shipped 3 days ago is not backlog, 6 days ago is.
+  const fiveDaysAgo = new Date(T - 5 * DAY_MS).toISOString();
+  assert.equal(await run(fiveDaysAgo, 3), 0);
+  assert.equal(await run(fiveDaysAgo, 6), 1);
+  // A value later than the first live run is clamped to it; garbage falls back to the grace.
+  assert.equal(await run(new Date(T + 10 * DAY_MS).toISOString(), 1), 1);
+  assert.equal(await run("not-a-date", 1.5), 0);
+  // A typo far in the past is clamped to 7 days before the first live run.
+  assert.equal(await run("2025-01-01T00:00:00Z", 6), 0);
+  assert.equal(await run("2025-01-01T00:00:00Z", 8), 1);
+});
+
+test("NEW-B1 (review): a split shipment straddling the cutoff is still seeded; NULL sent_at uses created_at", async () => {
+  const T = Date.UTC(2026, 11, 14, 14, 0, 0);
+  let now = T;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  reviewStore.sendingEnabledAt = new Date(T); // first live run at T, cutoff T-48h
+  const sender = new FakeSender();
+  seedShippedOrder(emailStore, { orderId: "9651", email: "split@example.com", shippedAtMs: T - 20 * DAY_MS, titles: ["Creatine Monohydrate"] });
+  // Second part ships after the cutoff.
+  const part1 = emailStore.get("shipping_confirmation", "ful_9651")!;
+  emailStore.rows.set("shipping_confirmation:ful_9651b", { ...part1, dedupeKey: "ful_9651b", createdAt: T + DAY_MS, claimedAt: T + DAY_MS });
+  // Post-cutoff single shipment: handled by the job without a seed.
+  seedShippedOrder(emailStore, { orderId: "9652", email: "post@example.com", shippedAtMs: T + DAY_MS, titles: ["Creatine Monohydrate"] });
+
+  assert.deepEqual(
+    [...ordersHandledWithoutBackfill(
+      [
+        { orderId: "x", kind: "shipping_confirmation", status: "sent", lastError: null, sentAt: null, createdAt: new Date(T) },
+        { orderId: "y", kind: "shipping_confirmation", status: "sent", lastError: null, sentAt: null, createdAt: new Date(T - 3 * DAY_MS) },
+      ],
+      new Date(T - 2 * DAY_MS),
+    )],
+    ["x"],
+  );
+
+  now = T + 2 * DAY_MS;
+  const report = await runReviewBackfill({
+    dryRun: false,
+    now: new Date(now),
+    reviewStore,
+    fetchHistoricalOrders: async () => [
+      historicalOrderFor("9651", T - 20 * DAY_MS, "split@example.com"),
+      historicalOrderFor("9652", T + DAY_MS, "post@example.com"),
+    ],
+  });
+  assert.equal(report.enqueued, 1);
+  assert.equal(report.alreadyInLedger, 1);
+  assert.deepEqual([...reviewStore.backfills.keys()], ["9651"]);
+
+  const live = await runReviewRequestsJob({
+    env: LIVE_ENV,
+    emailStore,
+    reviewStore,
+    sender,
+    imageLookup: null,
+    orderStatusLookup: paidLookup(),
+    now: () => new Date(now),
+    log: () => {},
+  });
+  assert.equal((live.body as { sentRequests: number }).sentRequests, 1);
+  assert.deepEqual(sender.sent.map((m) => m.idempotencyKey), ["review-request/9651"]);
+});
+
+test("NEW-B1 (review): a placeholder written by a cron run racing an earlier seed is repaired by re-running backfill", async () => {
+  const T = Date.UTC(2026, 11, 14, 14, 0, 0);
+  const now = T + DAY_MS;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  reviewStore.sendingEnabledAt = new Date(T);
+  const sender = new FakeSender();
+  seedShippedOrder(emailStore, { orderId: "9661", email: "race@example.com", shippedAtMs: T - 20 * DAY_MS, titles: ["Creatine Monohydrate"] });
+  // Race outcome: seed committed, but the job (working from a stale candidate list) wrote the placeholder.
+  seedBackfill(reviewStore, { orderId: "9661", isRenewal: false, shippedAtMs: T - 20 * DAY_MS, createdAtMs: now, email: "race@example.com" });
+  emailStore.rows.set("review_request:9661", {
+    kind: "review_request", dedupeKey: "9661", orderId: "9661", status: "skipped", attempts: 1, claimToken: null,
+    claimedAt: now, createdAt: now, sendUncertain: false, messageId: null, lastError: "shipped_before_enable", snapshot: null,
+  });
+
+  const report = await runReviewBackfill({
+    dryRun: false,
+    now: new Date(now),
+    reviewStore,
+    fetchHistoricalOrders: async () => [historicalOrderFor("9661", T - 20 * DAY_MS, "race@example.com")],
+  });
+  assert.equal(report.enqueued, 1);
+  assert.equal(emailStore.get("review_request", "9661"), undefined);
+  assert.equal(reviewStore.backfills.size, 1);
+
+  const live = await runReviewRequestsJob({
+    env: LIVE_ENV,
+    emailStore,
+    reviewStore,
+    sender,
+    imageLookup: null,
+    orderStatusLookup: paidLookup(),
+    now: () => new Date(now),
+    log: () => {},
+  });
+  assert.deepEqual(sender.sent.map((m) => m.idempotencyKey), ["review-request/9661"]);
+  assert.equal((live.body as { sentRequests: number }).sentRequests, 1);
+});
+
+test("B-NB2: backfill resolves a shipped line by its Shopify product handle when the title does not match the catalog", async () => {
+  const T = Date.UTC(2026, 11, 14, 14, 0, 0);
+  const order = mapAdminBackfillOrder({
+    id: "gid://shopify/Order/9641",
+    name: "#9641",
+    email: "handle@example.com",
+    test: false,
+    displayFinancialStatus: "PAID",
+    fulfillments: [
+      {
+        status: "SUCCESS",
+        createdAt: new Date(T - 20 * DAY_MS).toISOString(),
+        trackingInfo: [{ number: "1Z999AA10123456784" }],
+        fulfillmentLineItems: {
+          nodes: [
+            {
+              quantity: 1,
+              lineItem: {
+                id: "gid://shopify/LineItem/964101",
+                title: "Starter Bundle Item",
+                currentQuantity: 1,
+                product: { id: "gid://shopify/Product/1", handle: "creatine-monohydrate" },
+              },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(order?.shippedLineItems[0]?.productHandle, "creatine-monohydrate");
+  const emailStore = new MemoryStore(() => T);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => T);
+  const report = await runReviewBackfill({ dryRun: false, now: new Date(T), reviewStore, fetchHistoricalOrders: async () => [order!] });
+  assert.equal(report.ineligibleByReason.no_eligible_products, undefined);
+  assert.equal(report.enqueued, 1);
 });

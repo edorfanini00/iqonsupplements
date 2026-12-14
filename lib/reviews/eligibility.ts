@@ -325,10 +325,11 @@ export function evaluateReviewRequestEligibility(input: {
   /** When true (live sending), a missing Shopify Admin answer blocks the request (fail closed). */
   requireLiveStatus?: boolean;
   /**
-   * When review sending was first enabled. Orders that first shipped before this instant are
-   * the pre-enable backlog and are skipped unless an explicit `review_backfill` seed exists.
+   * Backlog cutoff (`reviewBacklogCutoff`, never later than the owner's enable flip). Orders that
+   * first shipped before it are the pre-enable backlog and are skipped once due, unless an
+   * explicit `review_backfill` seed exists.
    */
-  sendingEnabledAt?: Date | null;
+  backlogCutoff?: Date | null;
   config?: ScheduleConfig;
 }): RequestEligibilityDecision {
   const {
@@ -339,7 +340,7 @@ export function evaluateReviewRequestEligibility(input: {
     liveStatus,
     liveLookupPerformed = false,
     requireLiveStatus = false,
-    sendingEnabledAt = null,
+    backlogCutoff = null,
     config = DEFAULT_SCHEDULE_CONFIG,
   } = input;
 
@@ -356,13 +357,6 @@ export function evaluateReviewRequestEligibility(input: {
   if (!liveGate.ok) return { eligible: false, reason: liveGate.reason, terminal: liveGate.terminal };
 
   if (!facts.firstShippedAt) return { eligible: false, reason: "unshipped", terminal: false };
-  if (
-    sendingEnabledAt &&
-    !candidate.backfillSeed &&
-    facts.firstShippedAt.getTime() < sendingEnabledAt.getTime()
-  ) {
-    return { eligible: false, reason: "shipped_before_enable", terminal: true };
-  }
   if (!facts.email) return { eligible: false, reason: "invalid_email", terminal: true };
 
   const emailHash = hashEmailForSuppression(facts.email);
@@ -381,6 +375,15 @@ export function evaluateReviewRequestEligibility(input: {
   const dueAt = new Date(facts.firstShippedAt.getTime() + delayDays * DAY_MS);
   if (now.getTime() < dueAt.getTime()) {
     return { eligible: false, reason: "not_due_yet", terminal: false };
+  }
+  // Checked only once due, so the terminal skip never lands on a fresh order, and a later
+  // backfill seed (which replaces this placeholder skip) can still rescue a backlog order.
+  if (
+    backlogCutoff &&
+    !candidate.backfillSeed &&
+    facts.firstShippedAt.getTime() < backlogCutoff.getTime()
+  ) {
+    return { eligible: false, reason: "shipped_before_enable", terminal: true };
   }
 
   let eligibleProducts = shippedProducts;

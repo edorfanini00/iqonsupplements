@@ -10,6 +10,7 @@ import {
   hashEmailForSuppression,
   isReviewRequestsEnabled,
   normalizeCustomerEmail,
+  reviewBacklogCutoff,
   reviewBrandConfig,
   reviewCronSecret,
   reviewTokenSecret,
@@ -169,11 +170,15 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   const candidateCutoff = new Date(currentNow.getTime() - maxAgeDays * DAY_MS);
   const renewalCutoff = new Date(currentNow.getTime() - schedule.renewalCooldownDays * DAY_MS);
 
-  // Orders that shipped before the first live run are the pre-enable backlog: they are never
-  // emailed implicitly (only explicit `review_backfill` seeds are). Dry runs preview "enable now".
-  const sendingEnabledAt = enabled
+  // Orders that shipped before the backlog cutoff are the pre-enable backlog: they are never
+  // emailed implicitly (only explicit `review_backfill` seeds are). The cutoff is never later than
+  // the owner's flip (explicit REVIEW_REQUESTS_ENABLED_AT, else first live run minus 48h grace),
+  // so orders shipped between the flip and the first daily run are not stranded. Dry runs
+  // preview "enable now".
+  const firstLiveRunAt = enabled
     ? await deps.reviewStore.recordReviewSendingEnabled(currentNow)
     : (await deps.reviewStore.getReviewSendingEnabledAt()) ?? currentNow;
+  const backlogCutoff = reviewBacklogCutoff(firstLiveRunAt, deps.env);
 
   const [unorderedCandidates, initialRecentRequests] = await Promise.all([
     deps.reviewStore.listCandidateOrders(candidateCutoff),
@@ -262,7 +267,7 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
       liveStatus,
       liveLookupPerformed: checkedLive,
       requireLiveStatus,
-      sendingEnabledAt,
+      backlogCutoff,
       config: schedule,
     });
 

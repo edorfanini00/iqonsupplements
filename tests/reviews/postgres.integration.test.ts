@@ -17,10 +17,11 @@ import { readFileSync } from "node:fs";
 import { PrismaClient } from "@prisma/client";
 import { handleShopifyOrderWebhook } from "../../lib/orders/webhooks/handler";
 import { prismaTransactionalEmailStore } from "../../lib/orders/webhooks/store";
+import { runReviewBackfill } from "../../lib/reviews/backfill";
 import { DAY_MS } from "../../lib/reviews/config";
 import { runReviewRequestsJob } from "../../lib/reviews/job";
 import { queryPublishedReviewsFromStore } from "../../lib/reviews/public";
-import type { OrderStatusLookup } from "../../lib/reviews/shopify-orders";
+import type { AdminHistoricalOrder, OrderStatusLookup } from "../../lib/reviews/shopify-orders";
 import { prismaReviewDataStore } from "../../lib/reviews/store";
 import { handleReviewSubmit } from "../../lib/reviews/submit";
 import { signReviewToken, signUnsubscribeToken } from "../../lib/reviews/token";
@@ -505,4 +506,133 @@ test("Postgres B-B1: candidate scan returns distinct due orders oldest first and
   assert.equal(run.status, 200);
   const sentKeys = sender.sent.map((m) => m.idempotencyKey);
   assert.ok(sentKeys.includes("review-request/939001") && sentKeys.includes("review-request/939002"), JSON.stringify(sentKeys));
+});
+
+test("Postgres NEW-B1: backfill seeds webhook-shipped pre-enable orders, replaces shipped_before_enable placeholders, and the live run sends them", { skip }, async () => {
+  const db = clients[0]!;
+  const T = new Date("2026-12-14T14:00:00Z");
+  const marker = { kind_dedupeKey: { kind: "review_requests_enabled", dedupeKey: "first_enabled" } };
+  const originalMarker = await db.transactionalEmail.findUniqueOrThrow({ where: marker, select: { createdAt: true } });
+  // First live run happened at T, so everything shipped at T-20d is pre-enable backlog.
+  await db.transactionalEmail.update({ where: marker, data: { createdAt: T } });
+  try {
+    const shippedOld = new Date(T.getTime() - 20 * DAY_MS);
+    const shippedNew = new Date(T.getTime() - 1 * DAY_MS);
+    const ids = { plain: 940001, placeholder: 940002, cancelled: 940003, postCutoff: 940004, nullError: 940005, split: 940006, race: 940007 };
+    for (const [i, id] of Object.values(ids).entries()) {
+      await ingestPaidAndShippedOrder(db, {
+        orderId: id,
+        fulfillmentId: 950001 + i,
+        email: `backlog.${id}@example.com`,
+        shippedAt: id === ids.postCutoff ? shippedNew : shippedOld,
+      });
+    }
+    // Split order: second part ships after the cutoff (T-48h); the job still uses the first part.
+    await ingestPaidAndShippedOrder(db, { orderId: ids.split, fulfillmentId: 950101, email: `backlog.${ids.split}@example.com`, shippedAt: shippedNew });
+    // Race order: a seed exists, but a cron run working from a stale list wrote the placeholder.
+    await db.transactionalEmail.create({
+      data: {
+        kind: "review_backfill",
+        dedupeKey: String(ids.race),
+        orderId: String(ids.race),
+        status: "skipped",
+        attempts: 1,
+        lastError: "backfill_seed",
+        createdAt: T,
+        snapshot: {
+          orderId: String(ids.race), orderName: `#${ids.race}`, email: `backlog.${ids.race}@example.com`, customerId: null,
+          firstName: "Ava", fullName: "Ava Morgan", test: false, isRenewal: false, firstShippedAt: shippedOld.toISOString(), lineItems: [],
+        },
+      },
+    });
+    const skipRow = (orderId: number, lastError: string | null) => ({
+      kind: "review_request",
+      dedupeKey: String(orderId),
+      orderId: String(orderId),
+      status: "skipped",
+      attempts: 1,
+      lastError,
+      createdAt: T,
+    });
+    await db.transactionalEmail.createMany({
+      data: [
+        skipRow(ids.placeholder, "shipped_before_enable"),
+        skipRow(ids.cancelled, "cancelled"),
+        skipRow(ids.nullError, null),
+        skipRow(ids.race, "shipped_before_enable"),
+      ],
+    });
+
+    const historical: AdminHistoricalOrder[] = Object.values(ids).map((id) => ({
+      orderId: String(id),
+      orderName: `#${id}`,
+      email: `backlog.${id}@example.com`,
+      customerId: null,
+      firstName: "Ava",
+      fullName: "Ava Morgan",
+      test: false,
+      cancelled: false,
+      financialStatus: "paid",
+      isRenewal: false,
+      firstShippedAt: id === ids.postCutoff ? shippedNew : shippedOld,
+      shippedLineItems: [
+        {
+          id: `${id}01`,
+          productId: null,
+          variantId: null,
+          title: "Creatine Monohydrate",
+          variantTitle: null,
+          quantity: 1,
+          unitPrice: "39.00",
+          lineTotal: "39.00",
+          sellingPlanName: null,
+          requiresShipping: true,
+          imageUrl: null,
+        },
+      ],
+    }));
+
+    const now = new Date(T.getTime() + DAY_MS);
+    const report = await runReviewBackfill({
+      dryRun: false,
+      now,
+      reviewStore: prismaReviewDataStore(db, () => now),
+      fetchHistoricalOrders: async () => historical,
+    });
+    assert.equal(report.enqueued, 4, JSON.stringify(report));
+    assert.equal(report.alreadyInLedger, 3, JSON.stringify(report));
+    const requestRow = (id: number) =>
+      db.transactionalEmail.findUnique({ where: { kind_dedupeKey: { kind: "review_request", dedupeKey: String(id) } } });
+    assert.equal(await requestRow(ids.placeholder), null, "placeholder skip deleted with the seed");
+    assert.equal((await requestRow(ids.cancelled))?.lastError, "cancelled");
+    assert.equal((await requestRow(ids.nullError))?.status, "skipped");
+    const seeds = await db.transactionalEmail.findMany({ where: { kind: "review_backfill" }, select: { orderId: true } });
+    assert.deepEqual(seeds.map((s) => s.orderId).sort(), [ids.plain, ids.placeholder, ids.split, ids.race].map(String));
+    assert.equal(await requestRow(ids.race), null, "race placeholder removed; existing seed kept");
+
+    const sender = new FakeSender();
+    const run = await runReviewRequestsJob({
+      env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: REVIEW_SECRET },
+      emailStore: prismaTransactionalEmailStore(db, () => now),
+      reviewStore: prismaReviewDataStore(db, () => now),
+      sender,
+      imageLookup: null,
+      orderStatusLookup: paidLookup,
+      now: () => now,
+      log: () => {},
+    });
+    assert.equal(run.status, 200);
+    const sentKeys = sender.sent.map((m) => m.idempotencyKey);
+    assert.ok(sentKeys.includes(`review-request/${ids.plain}`), JSON.stringify(sentKeys));
+    assert.ok(sentKeys.includes(`review-request/${ids.placeholder}`), JSON.stringify(sentKeys));
+    assert.equal((await requestRow(ids.plain))?.status, "sent");
+    assert.equal((await requestRow(ids.placeholder))?.status, "sent");
+    for (const id of [ids.split, ids.race]) {
+      assert.ok(sentKeys.includes(`review-request/${id}`), JSON.stringify(sentKeys));
+      assert.equal((await requestRow(id))?.status, "sent");
+    }
+    assert.equal((await requestRow(ids.postCutoff)), null, "post-cutoff order is simply not due yet");
+  } finally {
+    await db.transactionalEmail.update({ where: marker, data: { createdAt: originalMarker.createdAt } });
+  }
 });

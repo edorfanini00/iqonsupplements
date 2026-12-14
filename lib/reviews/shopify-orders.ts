@@ -176,8 +176,11 @@ export interface AdminHistoricalOrder {
   financialStatus: NormalizedFinancialStatus;
   isRenewal: boolean;
   firstShippedAt: Date | null;
-  shippedLineItems: EmailLineItem[];
+  shippedLineItems: BackfillLineItem[];
 }
+
+/** Shipped line plus Shopify's product handle, which resolves the catalog product even when the title does not. */
+export type BackfillLineItem = EmailLineItem & { productHandle?: string | null };
 
 export const ADMIN_BACKFILL_ORDERS_QUERY = `query BackfillReviewOrders($first:Int!, $after:String, $query:String!){
   orders(first:$first, after:$after, query:$query, sortKey:CREATED_AT, reverse:true){
@@ -260,7 +263,7 @@ export function mapAdminBackfillOrder(node: RawBackfillOrderNode): AdminHistoric
   });
 
   let firstShippedAt: Date | null = null;
-  const lineMap = new Map<string, EmailLineItem>();
+  const lineMap = new Map<string, BackfillLineItem>();
   for (const f of trackedFulfillments) {
     if (f.createdAt) {
       const ts = new Date(f.createdAt);
@@ -287,6 +290,7 @@ export function mapAdminBackfillOrder(node: RawBackfillOrderNode): AdminHistoric
           sellingPlanName: null,
           requiresShipping: true,
           imageUrl: li?.variant?.image?.url ?? null,
+          productHandle: li?.product?.handle ?? null,
         });
       }
     }
