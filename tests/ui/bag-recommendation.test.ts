@@ -114,3 +114,18 @@ it("skincare subscriptions, legacy and unknown handles never count toward the sk
   await setup([item(retinol.id),item(creatine.id)],[{code:"IQON10",applicable:true}],[gut,creatine,retinol,eye]);
   expect(nudges()).toEqual([]);
 });
+
+// Retinol Rx buying path: the bag never suggests stacking actives (Copper Peptide Restore Cream retinol,
+// Day Cream retinyl palmitate, Exfoliating Pads AHA/BHA, Enzyme Gel Cleanser salicylic acid).
+it("with Retinol Rx in the bag, never recommends an overlapping active; the reverse also holds",async()=>{
+  const [cleanser,pads,copper,dayCream]=[["enzyme-gel-cleanser",55],["exfoliating-pads",80],["copper-peptide-restore-cream",68],["peptide-anti-wrinkle-day-cream",100]].map(([id,price])=>qualifiedSkincare(id as string,price as number));
+  await setup([item(retinol.id)],[],[cleanser,pads,copper,dayCream,retinol,eye]);
+  expect(nudges()).toEqual(["Add 1 more skincare product to save 10%."]);
+  expect(recommendation().textContent).toContain("Firming Peptide Eye Gel");
+  cleanup();
+  await setup([item(retinol.id)],[],[cleanser,pads,copper,dayCream,retinol]);
+  expect(recommendation().querySelector("button")).toBeNull();
+  cleanup();
+  await setup([item(copper.id)],[],[retinol,eye]);
+  expect(recommendation().textContent).toContain("Firming Peptide Eye Gel");
+});
