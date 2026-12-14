@@ -10,12 +10,12 @@ export function SupplementBuyingFacts({ product, price, currency }: {
   const perServing = supplementPricePerServing(product, price, currency);
   return <div className="product-essentials supplement-buying-facts">
     <dl aria-label="The essentials">
-      <div><dt>Contents</dt><dd>{supplementDetails[product.id].contents}</dd></div>
+      <div><dt>Contents per container</dt><dd>{supplementDetails[product.id].contents}</dd></div>
       {facts.servingSize && <div><dt>Serving size</dt><dd>{facts.servingSize}</dd></div>}
       {facts.directedUse && <div><dt>Directed use</dt><dd>{facts.directedUse}</dd></div>}
       {facts.servingsPerContainer && <div><dt>Servings per container</dt><dd>{facts.servingsPerContainer}</dd></div>}
     </dl>
     {perServing && <p><span>{perServing} per serving at 1 container</span>, before bundle savings.</p>}
-    {facts.duration && <p>{facts.duration}</p>}
+    {facts.duration && <p>Supply per container: {facts.duration}</p>}
   </div>;
 }

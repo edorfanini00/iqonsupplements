@@ -67,6 +67,23 @@ describe("canonical supplement buying facts", () => {
     expect(render(productFor("keto-5"))).toContain("1 capsule twice daily");
   });
 
+  it("labels contents and duration per container even without a price or verified panel count", () => {
+    for (const [id, , count, , duration] of expected) {
+      for (const state of [{}, { price: 0, pricePending: true }, { available: false }, { price: 0, available: false }]) {
+        const product = { ...productFor(id), ...state };
+        const html = render(product);
+        expect(html).toContain(`<dt>Contents per container</dt><dd>${supplementDetails[id].contents}</dd>`);
+        if (duration) expect(html).toContain(`<p>Supply per container: ${duration}</p>`);
+        else expect(html).not.toContain("Supply per container");
+        if (!count) {
+          expect(html).not.toContain("Serving size");
+          expect(html).not.toContain("Servings per container");
+        }
+        if (!count || product.price === 0) expect(html).not.toContain("per serving");
+      }
+    }
+  });
+
   it("uses current single-container price, including selected price and currency overrides", () => {
     const nmn = productFor("nmn");
     expect(render(nmn, 90, "EUR")).toContain("€3.00 per serving at 1 container");

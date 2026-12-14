@@ -22,6 +22,25 @@ const variant={id:"gid://shopify/ProductVariant/1",title:"Default Title",price:4
 const creatine={...products.find(p=>p.id==="creatine-monohydrate")!,available:true,price:48.97,currency:"USD",variants:[variant]};
 const addButtons=()=>screen.getAllByRole("button",{name:/Add to bag/});
 
+for (const id of ["hair-skin-nails-gummies", "keto-5"]) it(`${id}: single-container facts stay explicit with default Buy 2 and quantity changes`, async () => {
+  const product = {...products.find(p => p.id === id)!, available: true, price: variant.price, currency: "USD", variants: [variant]};
+  const {container} = render(React.createElement(ProductPage, {product}));
+  const facts = container.querySelector(".supplement-buying-facts")!;
+  const initial = facts.textContent;
+  expect(screen.getByRole("radio", {name: /^Buy 2/}).getAttribute("aria-checked")).toBe("true");
+  expect(initial).toContain("Contents per container");
+  expect(initial).toContain("Supply per container: 30 days at directed daily use.");
+  expect(initial).not.toMatch(/Serving size|Servings per container|per serving/);
+  for (const [name, quantity] of [[/^Buy 1/, "1"], [/^Buy 3\+/, "3"], [/^Buy 2/, "2"]] as const) {
+    const option = screen.getByRole("radio", {name});
+    fireEvent.click(option);
+    await waitFor(() => expect(option.getAttribute("aria-checked")).toBe("true"));
+    expect(screen.getByLabelText("Quantity").textContent).toBe(quantity);
+    expect(facts.textContent).toBe(initial);
+  }
+  expect(store.add).not.toHaveBeenCalled();
+});
+
 it("offers no subscription: one time is the only purchase, and the bag never receives a selling plan",()=>{
   const {container}=render(React.createElement(ProductPage,{product:creatine}));
   expect(container.textContent).not.toMatch(/subscri|Subscribe|skip or cancel|every month|renews/i);
