@@ -90,7 +90,14 @@ test('focused collection journeys at phone402 and desktop1280', {timeout: 240000
       }
       // Pointer journey: collection -> collagen choice -> exact PDP -> reciprocal path.
       await page.goto(`${base}/collections/supplements`);
-      await page.locator('.catalog-buyer-paths a').click();
+      await page.locator('.catalog-buyer-paths a').focus();
+      await page.keyboard.press('Enter');
+      await page.waitForURL('**/collections/supplements#buyer-paths-supplements');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')), '#buyer-path-training');
+      await page.keyboard.press('Enter');
+      await page.keyboard.press('Tab');
+      assert.equal(await page.evaluate(()=>document.activeElement.getAttribute('href')), '/products/creatine-monohydrate');
       await page.locator('.buyer-path-nav a[href="#buyer-path-collagen"]').click();
       assert.match(await page.locator('#buyer-path-collagen').innerText(), /Choose one/);
       assert.match(await page.locator('#buyer-path-digestive').innerText(), /does not mean you need both/);
@@ -122,7 +129,10 @@ test('focused collection journeys at phone402 and desktop1280', {timeout: 240000
         assert.equal(response.status(), 200, link);
         assert.equal(new URL(page.url()).pathname, link);
         assert.ok(await page.locator('h1').innerText(), link);
-        if (link === '/products/nmn') assert.equal(await page.getByRole('button',{name:/Add to bag/}).count(), 0);
+        if (link === '/products/nmn') {
+          assert.equal(await page.locator('#overview').getByRole('button',{name:/Add to bag/}).count(), 0);
+          assert.equal(await page.locator('.add-to-bag-row button').last().isDisabled(), true);
+        }
       }
       for (const slug of ['finding-your-supplement-format','reading-a-supplement-label']) assert.equal((await page.goto(`${base}/journal/${slug}`)).status(),200);
       assert.deepEqual(mutations, []);
