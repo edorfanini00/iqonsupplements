@@ -1,9 +1,8 @@
 /**
  * Customer review-request and review-reminder emails.
  *
- * Reuses `shell()` and brand tokens from `lib/orders/emails/layout.ts` so review
- * mail shares the exact palette, typography, dark-mode classes, and 600px table
- * geometry of IQON order and shipping confirmation emails.
+ * Uses the premium lifecycle presentation shell. Review tokens, headers and
+ * rating paths retain their existing contracts. Order receipts are unchanged.
  *
  * Copy rules enforced here and by unit tests:
  * - Never spell the brand "ReviveX".
@@ -12,28 +11,10 @@
  * - Zero discounts, coupons, or incentives for leaving a review.
  */
 import { escapeHtml } from "../orders/emails/format";
-import {
-  CARD,
-  INK,
-  LINE,
-  MUTED,
-  PAPER,
-  TILE,
-  button,
-  eyebrow,
-  heading,
-  lineItemPlaceholder,
-  paragraph,
-  sectionTitle,
-  shell,
-  spacer,
-  supportBlock,
-  supportText,
-} from "../orders/emails/layout";
+import { CARD, INK, LINE, MUTED, PAPER, SANS, button, eyebrow, heading, paragraph, shell, section, hero, photo, picture } from "../lifecycle/presentation";
+import { supportText } from "../orders/emails/layout";
 import type { EmailBrandConfig, RenderedEmail } from "../orders/emails/types";
 import { BUSINESS_MAILING_ADDRESS, reviewBrandConfig } from "./config";
-
-const SANS = "Inter,'Helvetica Neue',Helvetica,Arial,sans-serif";
 
 export const HONEST_PUBLICATION_NOTE = "Every review is published, good or bad.";
 
@@ -103,16 +84,16 @@ function renderStarBar(origin: string, token: string, productId: string, product
         idx === 0
           ? ""
           : `<td width="6" style="width:6px;font-size:0;line-height:0;">&nbsp;</td>`;
-      return `${gapCell}<td width="40" height="38" align="center" valign="middle" class="bg-tile b-line" bgcolor="${PAPER}" style="width:40px;height:38px;background:${PAPER};border:1px solid ${LINE};border-radius:3px;">
-<a href="${href}" target="_blank" aria-label="${label}" title="${label}" class="t-ink" style="display:block;width:40px;line-height:38px;text-align:center;font-family:Arial,sans-serif;font-size:18px;color:${INK};text-decoration:none;">&#9733;</a>
+      return `${gapCell}<td width="48" height="48" align="center" valign="middle">
+<a href="${href}" target="_blank" aria-label="${label}" title="${label}" class="rating" style="display:block;width:48px;line-height:48px;text-align:center;font-family:Arial,sans-serif;font-size:17px;color:${INK};background:${PAPER};border:1px solid ${LINE};border-radius:24px;text-decoration:none;">${n} &#9734;</a>
 </td>`;
     })
     .join("");
 
-  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="224" style="width:224px;">
+  return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="272" style="width:272px;">
 <tr>${cells}</tr>
 <tr><td colspan="9" style="padding-top:6px;">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="224" style="width:224px;">
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="272" style="width:272px;">
 <tr>
 <td align="left" class="t-muted" style="font-family:${SANS};font-size:11px;line-height:16px;color:${MUTED};">1 star</td>
 <td align="right" class="t-muted" style="font-family:${SANS};font-size:11px;line-height:16px;color:${MUTED};">5 stars</td>
@@ -128,29 +109,17 @@ function renderProductRows(
   token: string,
   brand: EmailBrandConfig,
 ): string {
-  const rows = products
-    .map((product, index) => {
-      const title = stripDashes(product.title) || "IQON product";
-      const variant = cleanVariantTitle(product.variantTitle);
-      const img = product.imageUrl || lineItemPlaceholder(brand);
-      const border = index === 0 ? "" : `border-top:1px solid ${LINE};`;
-      const productHref = escapeHtml(`${origin}/review/${encodeURIComponent(token)}?product=${encodeURIComponent(product.productId)}`);
-      return `<tr>
-<td class="thumb b-line" valign="top" width="72" style="width:72px;padding:20px 0;${border}">
-<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td class="bg-tile" bgcolor="${TILE}" style="background:${TILE};border-radius:3px;">
-<a href="${productHref}" target="_blank" style="display:block;"><img src="${escapeHtml(img)}" width="72" height="90" alt="${escapeHtml(title)}" style="width:72px;height:90px;border-radius:3px;object-fit:cover;font-family:${SANS};font-size:11px;color:${MUTED};"></a>
-</td></tr></table>
-</td>
-<td class="b-line" valign="top" style="padding:20px 0 20px 16px;${border}">
-<p class="t-ink" style="margin:0 0 4px 0;font-family:${SANS};font-size:15px;line-height:22px;font-weight:500;color:${INK};">${escapeHtml(title)}</p>
-${variant ? `<p class="t-muted" style="margin:0 0 10px 0;font-family:${SANS};font-size:13px;line-height:19px;color:${MUTED};">${escapeHtml(variant)}</p>` : `<div style="height:8px;line-height:8px;font-size:0;">&nbsp;</div>`}
-${renderStarBar(origin, token, product.productId, title)}
-</td>
-</tr>`;
-    })
-    .join("\n");
-
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="b-line" style="border-top:1px solid ${LINE};border-bottom:1px solid ${LINE};">${rows}</table>`;
+  return products.map((product, index) => {
+    const title = stripDashes(product.title) || "IQON product";
+    const variant = cleanVariantTitle(product.variantTitle);
+    const productHref = escapeHtml(`${origin}/review/${encodeURIComponent(token)}?product=${encodeURIComponent(product.productId)}`);
+    const image = photo(brand, product.productId);
+    return `${index > 1 && image ? `<tr><td>${picture(image)}</td></tr>` : ""}${section([
+      `<h2 class="h2 t-ink" style="margin:0 0 8px;font-family:${SANS};font-size:24px;line-height:30px;font-weight:500;letter-spacing:-0.5px;color:${INK};"><a href="${productHref}" target="_blank" class="t-ink" style="color:${INK};text-decoration:none;">${escapeHtml(title)}</a></h2>`,
+      variant ? paragraph(variant, true) : "",
+      renderStarBar(origin, token, product.productId, title),
+    ].join("\n"), index % 2 === 0 ? "white" : "soft")}`;
+  }).join("\n");
 }
 
 function footerExtra(brand: EmailBrandConfig, unsubscribePageUrl: string): string {
@@ -200,20 +169,16 @@ function buildReviewEmail(
       subject = name
         ? `How is your IQON ${singleProduct} going, ${name}?`
         : `How is your IQON ${singleProduct} going?`;
-      title = name
-        ? `How is your ${singleProduct} going, ${name}?`
-        : `How is your ${singleProduct} going?`;
+      title = name ? `How is it going, ${name}?` : "How is it going?";
       intro =
-        "You have had a little time with your order. Tap a star below to rate it in one tap, or add a few words on the next page.";
+        "Tap a star to rate your product, or add a few words on the next page.";
     } else {
       subject = name
         ? `How is your recent IQON order going, ${name}?`
         : "How is your recent IQON order going?";
-      title = name
-        ? `How is your IQON routine going, ${name}?`
-        : "How is your IQON routine going?";
+      title = name ? `Your honest take, ${name}.` : "Your honest take.";
       intro =
-        "You have had a little time with your recent order. Tap a star on any product below to rate it in one tap, or share a few words on the next page.";
+        "Tap a star on each product to rate it, or share a few words on the next page.";
     }
     preheader = `Tap a star to share your honest take. ${HONEST_PUBLICATION_NOTE}`;
   } else {
@@ -221,30 +186,20 @@ function buildReviewEmail(
     preheader = `Tap a star to leave a quick rating. ${HONEST_PUBLICATION_NOTE}`;
     title = name ? `A quick follow up, ${name}.` : "A quick follow up on your order.";
     intro =
-      "If you have a moment to share how your recent order went, tap a star below. This is our final note about this order.";
+      "Tap a star to share your experience. This is our final note about this order.";
   }
 
   const body = [
-    eyebrow(`Order ${orderLabel}`),
-    heading(title),
-    paragraph(intro, { last: true }),
-    spacer(28),
-    sectionTitle(input.products.length === 1 ? "Tap a star to rate" : "Your products"),
-    spacer(8),
+    section(eyebrow(`Order ${orderLabel}`) + heading(title)),
+    hero(brand, input.products.map(p => p.productId)),
+    section(paragraph(intro) + button(reviewPageUrl, "Write a review")),
     renderProductRows(input.products, origin, input.reviewToken, brand),
-    spacer(28),
-    button(reviewPageUrl, "Write a review"),
-    spacer(14),
-    `<p class="t-muted" style="margin:0;font-family:${SANS};font-size:13px;line-height:20px;color:${MUTED};">${escapeHtml(HONEST_PUBLICATION_NOTE)}</p>`,
-    spacer(36),
-    supportBlock(brand),
+    section(paragraph(HONEST_PUBLICATION_NOTE, true)),
   ].join("\n");
 
   const html = shell({
-    title: subject,
-    preheader,
-    body,
-    brand,
+    title: subject, preheader, body, brand,
+    purpose: variant === "request" ? "Your review" : "One last note",
     footerExtraHtml: footerExtra(brand, unsubscribePageUrl),
   });
 

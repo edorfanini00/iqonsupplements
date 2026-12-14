@@ -1,0 +1,231 @@
+{
+  "status": "LOCAL DRAFT. New JPEG URLs require approved hosting before any send.",
+  "transformation": "Format conversion and downscale only; logo whitespace trimmed; no generated pixels or altered labels.",
+  "sources": [
+    {
+      "name": "creatine-monohydrate.jpg",
+      "source": "public/images/supplements/00_pack_creatine.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "eb6608dff1fc3a75c0bde72a831166e06e918aa8f8bdfd5cf08c3b8f8cc2ae8d",
+      "bytes": 86172
+    },
+    {
+      "name": "hydrolyzed-collagen-peptides.jpg",
+      "source": "public/images/supplements/01_pack_collagen_no_flavor.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "fcc2927677d345a2ffe86150688f5aea40cd56ab7f504adf8280593e93449f2b",
+      "bytes": 94628
+    },
+    {
+      "name": "collagen-peptides-chocolate.jpg",
+      "source": "public/images/supplements/02_pack_collagen_chocolate.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "3e8c38cfd22da35f0079066eec7e25188a92537baa556062f2a5dcbd77a8c385",
+      "bytes": 98357
+    },
+    {
+      "name": "colostrum-powder.jpg",
+      "source": "public/images/supplements/03_pack_colostrum_powder.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "e98aeb35731249be7de93f3b416060aaba3297f6d04978f6479e4ae1f7ce2b82",
+      "bytes": 87627
+    },
+    {
+      "name": "gut-health.jpg",
+      "source": "public/images/supplements/04_pack_gut_health.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "5015eebdf15c112c19ee4c2b2a3291387d4717fabd97ccce51612746bfcb5224",
+      "bytes": 76189
+    },
+    {
+      "name": "keto-5.jpg",
+      "source": "public/images/supplements/05_pack_keto5.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "f882faef3f111587191ba4caddf925c74d1d54384cf799bdac09cc1e3193b37e",
+      "bytes": 77290
+    },
+    {
+      "name": "glp-1-support.jpg",
+      "source": "public/images/supplements/06_pack_glp1_support.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "861278857c9df4c2d7af6cdc3e519dccbb27662b1f9ec95af5749798a99cde4a",
+      "bytes": 78951
+    },
+    {
+      "name": "liver-support.jpg",
+      "source": "public/images/supplements/07_pack_liver_support.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "8d36a2afd6132604cf99dc3103887cb2330b5ecd916f1b1a9598c354a742ec5a",
+      "bytes": 77893
+    },
+    {
+      "name": "nmn.jpg",
+      "source": "public/images/supplements/08_pack_nmn.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "ccbf9d3e3e81a7d790f76f5419c505c114858e55f1e01aeb0708457d2273d67b",
+      "bytes": 81445
+    },
+    {
+      "name": "resveratrol.jpg",
+      "source": "public/images/supplements/09_pack_resveratrol.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "495c8a6da6237bf439f27503b556fc70f8c02e0f64717cfc67fe25edf7c0ef60",
+      "bytes": 67363
+    },
+    {
+      "name": "hair-skin-nails-gummies.jpg",
+      "source": "public/images/supplements/10_pack_hair_and_skin_gummies.webp",
+      "role": "packaging",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "d04b31237b44976fa7e1239c0db4eddfe7d76ca6acf29a2c5e926a0d26b298b7",
+      "bytes": 93999
+    },
+    {
+      "name": "enzyme-gel-cleanser.jpg",
+      "source": "public/images/skincare/new-products-only/enzyme-gel-cleanser/packshot.webp",
+      "role": "packaging",
+      "originalWidth": 1600,
+      "originalHeight": 2000,
+      "sha256": "fef97cc06ef8db86e90276cef24121f48157d5847f80416f18b2d83e4eaafd50",
+      "bytes": 66071
+    },
+    {
+      "name": "exfoliating-pads.jpg",
+      "source": "public/images/skincare/products/exfoliating-pads.webp",
+      "role": "packaging",
+      "originalWidth": 1600,
+      "originalHeight": 2000,
+      "sha256": "b87bad320c5a6e31acc46f300a8aef99ab84d085d295ca667b8ad41511498e3d",
+      "bytes": 52594
+    },
+    {
+      "name": "hyaluronic-serum.jpg",
+      "source": "public/images/skincare/new-products-only/hyaluronic-serum/packshot.webp",
+      "role": "packaging",
+      "originalWidth": 1600,
+      "originalHeight": 2000,
+      "sha256": "fb8bfa0a29124c2c2974e705ea98b6422070d4e5803adc2be7ddcb8ed6634d22",
+      "bytes": 75895
+    },
+    {
+      "name": "retinol-rx.jpg",
+      "source": "public/images/skincare/products/retinol-rx.webp",
+      "role": "packaging",
+      "originalWidth": 1600,
+      "originalHeight": 2000,
+      "sha256": "85cf6483831abdeb74188d834928f18428bd7215fa0248a1dade4292d3751542",
+      "bytes": 52893
+    },
+    {
+      "name": "hydra-c-ferulic-serum.jpg",
+      "source": "public/images/skincare/products/hydra-c-ferulic-serum.webp",
+      "role": "packaging",
+      "originalWidth": 1600,
+      "originalHeight": 2000,
+      "sha256": "058621d435f23483b9eab5bc83d45ce516af4270663fb51e22ad47f64165148a",
+      "bytes": 54420
+    },
+    {
+      "name": "peptide-anti-wrinkle-day-cream.jpg",
+      "source": "public/images/skincare/new-products-only/peptide-anti-wrinkle-day-cream/packshot.webp",
+      "role": "packaging",
+      "originalWidth": 1600,
+      "originalHeight": 2000,
+      "sha256": "72dc9506a48141653ddd9ff53883626008751097f46c034e3ed5a650b88adbc1",
+      "bytes": 72571
+    },
+    {
+      "name": "copper-peptide-restore-cream.jpg",
+      "source": "public/images/skincare/products/copper-peptide-restore-cream.webp",
+      "role": "packaging",
+      "originalWidth": 1600,
+      "originalHeight": 2000,
+      "sha256": "cdccf77d701efce72962e1ccf5a7d6e7eab508349d341c74444181504425a4d6",
+      "bytes": 53676
+    },
+    {
+      "name": "firming-peptide-eye-gel.jpg",
+      "source": "public/images/skincare/products/firming-peptide-eye-gel.webp",
+      "role": "packaging",
+      "originalWidth": 1600,
+      "originalHeight": 2000,
+      "sha256": "48459d3f647d4ed96e481e61cdb8a7b24ebfba979fca3cdce17c34998651d32d",
+      "bytes": 53444
+    },
+    {
+      "name": "creatine-context.jpg",
+      "source": "public/images/product-editorial/creatine-monohydrate.webp",
+      "role": "creatine beside water and powder",
+      "originalWidth": 1254,
+      "originalHeight": 1254,
+      "sha256": "2341ebdd7d98e8818debb5a1ee96b312edd187a6da937d39016a91207876b20d",
+      "bytes": 110580
+    },
+    {
+      "name": "nmn-context.jpg",
+      "source": "public/images/product-editorial/nmn.webp",
+      "role": "NMN beside water and a capsule",
+      "originalWidth": 1254,
+      "originalHeight": 1254,
+      "sha256": "01931be510127c80d23865bd9809ca6110fbb43e8551fa9466b48b2b6840cb68",
+      "bytes": 116305
+    },
+    {
+      "name": "nmn-hand.jpg",
+      "source": "public/images/supplements/17_hero_nmn_hand.webp",
+      "role": "NMN held in a hand",
+      "originalWidth": 1450,
+      "originalHeight": 1800,
+      "sha256": "f972a5a5902d869138a8bcb29969bb0ba24a7546d5e828f9b213a3cfa9a55975",
+      "bytes": 76954
+    },
+    {
+      "name": "retinol-context.jpg",
+      "source": "public/images/pdp-stories-v5/retinol-rx-use.webp",
+      "role": "skincare application context",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "1e6d901bb6c45f7d2f46adb73dcc6edc8d0d0b5255cc1b80c94b4bd6ca2d81ec",
+      "bytes": 203206
+    },
+    {
+      "name": "serum-context.jpg",
+      "source": "public/images/pdp-stories-v5/hydra-c-ferulic-serum-use.webp",
+      "role": "skincare application context",
+      "originalWidth": 1122,
+      "originalHeight": 1402,
+      "sha256": "e2ac66379c0ef666b89e45f12a13c9b1aa5dcd44efe2d25adc88782842a54a6c",
+      "bytes": 238544
+    },
+    {
+      "name": "colostrum-context.jpg",
+      "source": "public/images/editorial/iqon-ritual-hero-v34.webp",
+      "role": "approved colostrum hands stirring hero",
+      "originalWidth": 2560,
+      "originalHeight": 1440,
+      "sha256": "fd0f20c4b5de81f8dcae9067cb59b3ef074988f5ec78be149fc7a03507747c07",
+      "bytes": 100726
+    }
+  ]
+}
