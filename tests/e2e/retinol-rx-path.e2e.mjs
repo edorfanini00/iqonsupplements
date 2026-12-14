@@ -20,7 +20,6 @@ const scratch = shots || fs.mkdtempSync(path.join(os.tmpdir(), 'retinol-rx-path-
 fs.mkdirSync(scratch, {recursive: true});
 const port = Number(process.env.E2E_PORT || 3989), base = `http://localhost:${port}`;
 const OVERLAPS = ['copper-peptide-restore-cream', 'exfoliating-pads', 'enzyme-gel-cleanser', 'peptide-anti-wrinkle-day-cream'];
-const OVERLAP_NAMES = /Copper Peptide Restore Cream|Exfoliating Pads|Enzyme Gel Cleanser|Peptide Anti-Wrinkle Day Cream/;
 const DISALLOWED_CLAIMS = /\btreat(s|ed|ing)?\b|\bcur(e|es|ed|ing)\b|\bheal(s|ed|ing)?\b|prescription[- ]strength|rx[- ]strength|\bmedical(ly)?\b|clinical(ly)?[- ](proven|results?|strength|tested)|dermatologist|anti[- ]?aging|high[- ]potency|all skin types|non[- ]irritating|sensitive skin|pregnancy[- ]safe/i;
 const DASHES = /[‒–—―]/;
 
@@ -48,7 +47,7 @@ test('Retinol Rx buying path at 402 and 1440', {timeout: 240000}, async t => {
     const writes = [];
     await context.route('**/*', r => {
       const req = r.request(), u = new URL(req.url());
-      if (u.origin === base && (req.method() === 'GET' || u.pathname === '/api/cart')) {
+      if (u.origin === base && (req.method() === 'GET' || ['/api/cart', '/api/checkout'].includes(u.pathname))) {
         if (req.method() !== 'GET') writes.push(req.postDataJSON());
         return r.continue();
       }
@@ -146,8 +145,10 @@ test('Retinol Rx buying path at 402 and 1440', {timeout: 240000}, async t => {
       assert.equal(add.length, 1, 'one add request');
       assert.equal(add[0].quantity, 1);
       assert.match(await page.locator('.bag-sheet .cart-line').first().innerText(), /Retinol Rx/);
-      const suggestion = await page.locator('.bag-sheet .bag-recommend').innerText();
-      assert.doesNotMatch(suggestion, OVERLAP_NAMES, `bag suggestion: ${suggestion}`);
+      assert.equal(await page.locator('.bag-sheet .bag-recommend').count(), 0, 'no unconfirmed pairing in the bag');
+      await page.getByRole('link', {name: 'Secure checkout', exact: true}).waitFor();
+      assert.doesNotMatch(await page.locator('.bag-sheet').innerText(), /Failed to fetch|Retry checkout/);
+      assert.equal(await page.locator('.product-visual-gallery img').first().evaluate(img => img.complete && img.naturalWidth > 0), true, 'packaging image loaded');
       await shot('cart-after-add');
     } finally {
       await context.close();

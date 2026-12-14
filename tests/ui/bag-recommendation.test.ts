@@ -43,7 +43,7 @@ it("recommends eligible Gut Health to advance the active bundle tier and preserv
   expect(recommendation().textContent).toContain("Gut Health");
   fireEvent.click(screen.getByRole("button",{name:"Add Gut Health to bag"}));
   await waitFor(()=>expect(nudge()?.textContent).toContain("save 25%"));
-  expect(calls[0]).toEqual({action:"add",id:gut.id,quantity:1,variantId:`variant-${gut.id}`,purchase:"once"});
+  expect(calls.find(call=>call.action==="add")).toEqual({action:"add",id:gut.id,quantity:1,variantId:`variant-${gut.id}`,purchase:"once"});
   const increase=screen.getByRole("button",{name:"Increase Creatine Monohydrate quantity"});
   await waitFor(()=>expect(increase.hasAttribute("disabled")).toBe(false));
   fireEvent.click(increase);
@@ -53,7 +53,7 @@ it("recommends eligible Gut Health to advance the active bundle tier and preserv
   await waitFor(()=>expect(decrease.hasAttribute("disabled")).toBe(false));
   fireEvent.click(decrease);
   await waitFor(()=>expect(nudge()?.textContent).toContain("save 25%"));
-  expect(calls.slice(1)).toEqual([2,1].map(quantity=>({action:"update",lineId:`line-${creatine.id}`,quantity})));
+  expect(calls.filter(call=>call.action==="update")).toEqual([2,1].map(quantity=>({action:"update",lineId:`line-${creatine.id}`,quantity})));
 });
 
 it.each([
@@ -85,13 +85,14 @@ const retinol=qualifiedSkincare("retinol-rx",99),eye=qualifiedSkincare("firming-
 const nudges=()=>[...document.querySelectorAll(".bag-sheet .bundle-nudge")].map(n=>n.textContent);
 
 it("a skincare-only bag nudges toward the skincare tiers and recommends only qualified skincare",async()=>{
+  const hydra=qualifiedSkincare("hydra-c-ferulic-serum",90);
   const heldSkincare=products.find(p=>p.id==="hyaluronic-serum")!;
-  await setup([item(retinol.id)],[],[gut,creatine,heldSkincare,retinol,eye]);
+  await setup([item(hydra.id)],[],[gut,creatine,heldSkincare,hydra,eye]);
   expect(nudges()).toEqual(["Add 1 more skincare product to save 10%."]);
   expect(recommendation().textContent).toContain("Firming Peptide Eye Gel");
   fireEvent.click(screen.getByRole("button",{name:"Add Firming Peptide Eye Gel to bag"}));
   await waitFor(()=>expect(nudges()).toEqual(["Add 1 more skincare product to save 15%."]));
-  const increase=screen.getByRole("button",{name:"Increase Retinol Rx quantity"});
+  const increase=screen.getByRole("button",{name:"Increase Hydra C + Ferulic Serum quantity"});
   await waitFor(()=>expect(increase.hasAttribute("disabled")).toBe(false));
   fireEvent.click(increase);
   await waitFor(()=>expect(nudges()).toEqual([]));
@@ -121,10 +122,10 @@ it("with Retinol Rx in the bag, never recommends an overlapping active; the reve
   const [cleanser,pads,copper,dayCream]=[["enzyme-gel-cleanser",55],["exfoliating-pads",80],["copper-peptide-restore-cream",68],["peptide-anti-wrinkle-day-cream",100]].map(([id,price])=>qualifiedSkincare(id as string,price as number));
   await setup([item(retinol.id)],[],[cleanser,pads,copper,dayCream,retinol,eye]);
   expect(nudges()).toEqual(["Add 1 more skincare product to save 10%."]);
-  expect(recommendation().textContent).toContain("Firming Peptide Eye Gel");
+  expect(recommendation()).toBeNull();
   cleanup();
   await setup([item(retinol.id)],[],[cleanser,pads,copper,dayCream,retinol]);
-  expect(recommendation().querySelector("button")).toBeNull();
+  expect(recommendation()).toBeNull();
   cleanup();
   await setup([item(copper.id)],[],[retinol,eye]);
   expect(recommendation().textContent).toContain("Firming Peptide Eye Gel");
