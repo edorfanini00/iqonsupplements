@@ -90,7 +90,13 @@ export function validateReviewSubmission(raw: unknown): ValidationOutcome {
     fields.productId = "Choose a valid product from your order.";
   }
 
-  const ratingNum = typeof input.rating === "number" ? input.rating : Number(input.rating);
+  // Only numbers or numeric strings: Number(true) would otherwise be accepted as 1.
+  const ratingNum =
+    typeof input.rating === "number"
+      ? input.rating
+      : typeof input.rating === "string" && input.rating.trim() !== ""
+        ? Number(input.rating)
+        : Number.NaN;
   if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
     fields.rating = "Choose a star rating from 1 to 5.";
   }

@@ -20,6 +20,7 @@ import { prismaTransactionalEmailStore } from "../../lib/orders/webhooks/store";
 import { DAY_MS } from "../../lib/reviews/config";
 import { runReviewRequestsJob } from "../../lib/reviews/job";
 import { queryPublishedReviewsFromStore } from "../../lib/reviews/public";
+import type { OrderStatusLookup } from "../../lib/reviews/shopify-orders";
 import { prismaReviewDataStore } from "../../lib/reviews/store";
 import { handleReviewSubmit } from "../../lib/reviews/submit";
 import { signReviewToken, signUnsubscribeToken } from "../../lib/reviews/token";
@@ -53,6 +54,15 @@ const MIGRATIONS = [
 
 let clients: PrismaClient[] = [];
 
+/** Shopify Admin stub: every order is paid, not cancelled, not refunded (live sends require it). */
+const paidLookup: OrderStatusLookup = async (orderIds) =>
+  new Map(
+    orderIds.map((orderId) => [
+      orderId,
+      { orderId, orderName: null, test: false, cancelled: false, financialStatus: "paid" as const, isRenewal: false, lineItems: [] },
+    ]),
+  );
+
 before(async () => {
   if (!url) return;
   const unsafe = unsafeTestDatabase(url);
@@ -77,6 +87,16 @@ before(async () => {
       await admin.$executeRawUnsafe(statement);
     }
   }
+  // Review sending was first enabled before every fixture order shipped (not pre-enable backlog).
+  await admin.transactionalEmail.create({
+    data: {
+      kind: "review_requests_enabled",
+      dedupeKey: "first_enabled",
+      status: "skipped",
+      lastError: "review_sending_enabled_marker",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+    },
+  });
 });
 
 after(async () => {
@@ -149,7 +169,7 @@ test("Postgres concurrency: 8 parallel job invocations send review_request exact
         reviewStore: prismaReviewDataStore(c, () => tDue),
         sender: sharedSender,
         imageLookup: null,
-        orderStatusLookup: null,
+        orderStatusLookup: paidLookup,
         now: () => tDue,
         log: () => {},
       });
@@ -186,7 +206,7 @@ test("Postgres uncertain send: timeout retries with identical idempotency key an
     reviewStore: prismaReviewDataStore(clients[0]!, () => now),
     sender: flakySender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup,
     now: () => now,
     log: () => {},
   });
@@ -201,7 +221,7 @@ test("Postgres uncertain send: timeout retries with identical idempotency key an
     reviewStore: prismaReviewDataStore(clients[1]!, () => now),
     sender: flakySender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup,
     now: () => now,
     log: () => {},
   });
@@ -230,7 +250,7 @@ test("Postgres submission endpoint: concurrent duplicate POSTs are idempotent, e
     reviewStore: prismaReviewDataStore(clients[0]!, () => now),
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup,
     now: () => now,
     log: () => {},
   });
@@ -292,7 +312,7 @@ test("Postgres submission endpoint: concurrent duplicate POSTs are idempotent, e
     reviewStore: prismaReviewDataStore(clients[0]!, () => now),
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup,
     now: () => now,
     log: () => {},
   });
@@ -377,7 +397,7 @@ test("Postgres unsubscribe: suppresses pending reminder AND future orders for th
     reviewStore: prismaReviewDataStore(clients[0]!, () => now),
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup,
     now: () => now,
     log: () => {},
   });
@@ -405,7 +425,7 @@ test("Postgres unsubscribe: suppresses pending reminder AND future orders for th
     reviewStore: prismaReviewDataStore(clients[0]!, () => now),
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup,
     now: () => now,
     log: () => {},
   });
@@ -426,9 +446,63 @@ test("Postgres unsubscribe: suppresses pending reminder AND future orders for th
     reviewStore: prismaReviewDataStore(clients[0]!, () => now),
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup,
     now: () => now,
     log: () => {},
   });
   assert.equal(sender.sent.length, 1);
+});
+
+test("Postgres B-B1: candidate scan returns distinct due orders oldest first and is never crowded out by completed orders", { skip }, async () => {
+  const db = clients[0]!;
+  const now = new Date("2026-12-10T14:00:00Z");
+  const base = new Date("2026-10-01T00:00:00Z").getTime();
+  // 600 completed orders (shipment + sent request + sent reminder = 1800 trigger-window rows),
+  // inserted first so they sit first in heap order, as a real ledger would after months of sends.
+  const rows: Parameters<typeof db.transactionalEmail.createMany>[0]["data"] = [];
+  for (let i = 0; i < 600; i += 1) {
+    const orderId = String(930000 + i);
+    const at = new Date(base + i * 60_000);
+    rows.push(
+      { kind: "shipping_confirmation", dedupeKey: `ful_${orderId}`, orderId, status: "sent", createdAt: at, sentAt: at },
+      { kind: "review_request", dedupeKey: orderId, orderId, status: "sent", createdAt: at, sentAt: at },
+      { kind: "review_reminder", dedupeKey: orderId, orderId, status: "sent", createdAt: at, sentAt: at },
+    );
+  }
+  // Skipped request (e.g. cancelled): also complete.
+  rows.push(
+    { kind: "shipping_confirmation", dedupeKey: "ful_939998", orderId: "939998", status: "sent", createdAt: new Date(base), sentAt: new Date(base) },
+    { kind: "review_request", dedupeKey: "939998", orderId: "939998", status: "skipped", lastError: "cancelled", createdAt: new Date(base) },
+  );
+  await db.transactionalEmail.createMany({ data: rows });
+
+  // Two newly due orders with two shipments each (distinctness), the later one inserted first.
+  await ingestPaidAndShippedOrder(db, { orderId: 939002, fulfillmentId: 949002, email: "due.b@example.com", shippedAt: new Date("2026-11-20T12:00:00Z") });
+  await ingestPaidAndShippedOrder(db, { orderId: 939001, fulfillmentId: 949001, email: "due.a@example.com", shippedAt: new Date("2026-11-19T12:00:00Z") });
+  await ingestPaidAndShippedOrder(db, { orderId: 939001, fulfillmentId: 949011, email: "due.a@example.com", shippedAt: new Date("2026-11-21T12:00:00Z") });
+
+  const store = prismaReviewDataStore(db, () => now);
+  const candidates = await store.listCandidateOrders(new Date(now.getTime() - 90 * DAY_MS));
+  const ids = candidates.map((c) => c.orderId);
+  assert.equal(new Set(ids).size, ids.length, "order ids are distinct");
+  assert.ok(ids.includes("939001") && ids.includes("939002"), "newly due orders are scanned");
+  assert.ok(ids.indexOf("939001") < ids.indexOf("939002"), "oldest first");
+  assert.ok(!ids.some((id) => Number(id) >= 930000 && Number(id) < 930600), "completed orders excluded");
+  assert.ok(!ids.includes("939998"), "skipped request excluded");
+  assert.equal(candidates.find((c) => c.orderId === "939001")!.shipments.length, 2);
+
+  const sender = new FakeSender();
+  const run = await runReviewRequestsJob({
+    env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: REVIEW_SECRET },
+    emailStore: prismaTransactionalEmailStore(db, () => now),
+    reviewStore: store,
+    sender,
+    imageLookup: null,
+    orderStatusLookup: paidLookup,
+    now: () => now,
+    log: () => {},
+  });
+  assert.equal(run.status, 200);
+  const sentKeys = sender.sent.map((m) => m.idempotencyKey);
+  assert.ok(sentKeys.includes("review-request/939001") && sentKeys.includes("review-request/939002"), JSON.stringify(sentKeys));
 });

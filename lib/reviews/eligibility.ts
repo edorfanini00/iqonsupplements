@@ -87,7 +87,9 @@ export type RequestIneligibleReason =
   | "no_eligible_products"
   | "not_due_yet"
   | "renewal_cooldown_120d"
-  | "unsubscribed";
+  | "unsubscribed"
+  | "live_status_unverified"
+  | "shipped_before_enable";
 
 export type RequestEligibilityDecision =
   | {
@@ -124,7 +126,8 @@ export type ReminderIneligibleReason =
   | "refunded_or_unpaid"
   | "order_not_found"
   | "invalid_email"
-  | "no_eligible_products";
+  | "no_eligible_products"
+  | "live_status_unverified";
 
 export type ReminderEligibilityDecision =
   | {
@@ -290,11 +293,19 @@ function resolveDistinctShippedProducts(
   return { shippedProducts: [...distinct.values()], allCategories };
 }
 
+type LiveGateFailure = "order_not_found" | "cancelled" | "refunded_or_unpaid" | "test_order" | "live_status_unverified";
+
 function checkLiveOrderFinancialAndCancel(
   liveStatus: OrderLiveStatus | null | undefined,
   liveLookupPerformed: boolean,
-): { ok: true } | { ok: false; reason: "order_not_found" | "cancelled" | "refunded_or_unpaid" | "test_order"; terminal: boolean } {
-  if (!liveLookupPerformed) return { ok: true };
+  requireLiveStatus: boolean,
+): { ok: true } | { ok: false; reason: LiveGateFailure; terminal: boolean } {
+  if (!liveLookupPerformed) {
+    // The ledger never learns about later cancellations or refunds, so a live send
+    // must not proceed without a fresh Shopify Admin answer. Not terminal: the
+    // order is re-evaluated once the lookup is configured and reachable again.
+    return requireLiveStatus ? { ok: false, reason: "live_status_unverified", terminal: false } : { ok: true };
+  }
   if (!liveStatus) return { ok: false, reason: "order_not_found", terminal: true };
   if (liveStatus.test) return { ok: false, reason: "test_order", terminal: true };
   if (liveStatus.cancelled) return { ok: false, reason: "cancelled", terminal: true };
@@ -311,6 +322,13 @@ export function evaluateReviewRequestEligibility(input: {
   isSuppressed: boolean;
   liveStatus?: OrderLiveStatus | null;
   liveLookupPerformed?: boolean;
+  /** When true (live sending), a missing Shopify Admin answer blocks the request (fail closed). */
+  requireLiveStatus?: boolean;
+  /**
+   * When review sending was first enabled. Orders that first shipped before this instant are
+   * the pre-enable backlog and are skipped unless an explicit `review_backfill` seed exists.
+   */
+  sendingEnabledAt?: Date | null;
   config?: ScheduleConfig;
 }): RequestEligibilityDecision {
   const {
@@ -320,6 +338,8 @@ export function evaluateReviewRequestEligibility(input: {
     isSuppressed,
     liveStatus,
     liveLookupPerformed = false,
+    requireLiveStatus = false,
+    sendingEnabledAt = null,
     config = DEFAULT_SCHEDULE_CONFIG,
   } = input;
 
@@ -332,10 +352,17 @@ export function evaluateReviewRequestEligibility(input: {
   const facts = extractOrderFacts(candidate, liveStatus);
   if (facts.test) return { eligible: false, reason: "test_order", terminal: true };
 
-  const liveGate = checkLiveOrderFinancialAndCancel(liveStatus, liveLookupPerformed);
+  const liveGate = checkLiveOrderFinancialAndCancel(liveStatus, liveLookupPerformed, requireLiveStatus);
   if (!liveGate.ok) return { eligible: false, reason: liveGate.reason, terminal: liveGate.terminal };
 
   if (!facts.firstShippedAt) return { eligible: false, reason: "unshipped", terminal: false };
+  if (
+    sendingEnabledAt &&
+    !candidate.backfillSeed &&
+    facts.firstShippedAt.getTime() < sendingEnabledAt.getTime()
+  ) {
+    return { eligible: false, reason: "shipped_before_enable", terminal: true };
+  }
   if (!facts.email) return { eligible: false, reason: "invalid_email", terminal: true };
 
   const emailHash = hashEmailForSuppression(facts.email);
@@ -400,6 +427,8 @@ export function evaluateReviewReminderEligibility(input: {
   isSuppressed: boolean;
   liveStatus?: OrderLiveStatus | null;
   liveLookupPerformed?: boolean;
+  /** When true (live sending), a missing Shopify Admin answer blocks the reminder (fail closed). */
+  requireLiveStatus?: boolean;
   config?: ScheduleConfig;
 }): ReminderEligibilityDecision {
   const {
@@ -409,6 +438,7 @@ export function evaluateReviewReminderEligibility(input: {
     isSuppressed,
     liveStatus,
     liveLookupPerformed = false,
+    requireLiveStatus = false,
     config = DEFAULT_SCHEDULE_CONFIG,
   } = input;
 
@@ -426,7 +456,7 @@ export function evaluateReviewReminderEligibility(input: {
   if (hasAnyReview) return { eligible: false, reason: "already_reviewed", terminal: true };
   if (isSuppressed) return { eligible: false, reason: "unsubscribed", terminal: true };
 
-  const liveGate = checkLiveOrderFinancialAndCancel(liveStatus, liveLookupPerformed);
+  const liveGate = checkLiveOrderFinancialAndCancel(liveStatus, liveLookupPerformed, requireLiveStatus);
   if (!liveGate.ok) {
     if (liveGate.reason === "test_order") {
       return { eligible: false, reason: "no_eligible_products", terminal: true };
@@ -509,4 +539,22 @@ export function evaluateReviewReminderEligibility(input: {
     products,
     isRetry: candidate.reviewReminder !== null,
   };
+}
+
+/**
+ * Earliest confirmed shipment time for a ledger candidate (falls back to the backfill seed).
+ * Used to evaluate candidates oldest first so an initial order is recorded before its renewals.
+ */
+export function candidateFirstShippedAtMs(candidate: LedgerOrderCandidate): number {
+  let first = Number.POSITIVE_INFINITY;
+  for (const s of candidate.shipments) {
+    if (s.status !== "sent" && s.status !== "sent_unconfirmed") continue;
+    const ts = (s.sentAt ?? s.createdAt).getTime();
+    if (ts < first) first = ts;
+  }
+  if (first === Number.POSITIVE_INFINITY && candidate.backfillSeed?.firstShippedAt) {
+    const parsed = Date.parse(candidate.backfillSeed.firstShippedAt);
+    if (!Number.isNaN(parsed)) first = parsed;
+  }
+  return first;
 }

@@ -17,6 +17,7 @@ import {
 } from "./config";
 import {
   DEFAULT_SCHEDULE_CONFIG,
+  candidateFirstShippedAtMs,
   evaluateReviewReminderEligibility,
   evaluateReviewRequestEligibility,
   type ResolvedCatalogProduct,
@@ -29,6 +30,11 @@ import { signReviewToken, signUnsubscribeToken } from "./token";
 
 export const DEFAULT_JOB_STALE_CLAIM_MS = 5 * 60_000;
 export const DEFAULT_SEND_TIMEOUT_MS = 8_000;
+/**
+ * Stop starting new sends after this much wall-clock time so the 60s Vercel function limit
+ * cannot kill the job mid-send and strand a claim in `sending`.
+ */
+export const DEFAULT_SEND_BUDGET_MS = 40_000;
 const IDEMPOTENT_CONFLICT = "resend_invalid_idempotent_request";
 
 export interface ReviewRequestsJobDeps {
@@ -44,6 +50,9 @@ export interface ReviewRequestsJobDeps {
   maxSendsPerRun?: number;
   staleClaimMs?: number;
   sendTimeoutMs?: number;
+  sendBudgetMs?: number;
+  /** Wall clock for the send budget (defaults to Date.now; separate from the business `now`). */
+  elapsedClock?: () => number;
   now?: () => Date;
   log?: (event: Record<string, unknown>) => void;
 }
@@ -58,6 +67,11 @@ export interface ReviewRequestsJobSummary {
   sentReminders: number;
   failedSends: number;
   skippedByReason: Record<string, number>;
+  /**
+   * Set when sending is enabled but Shopify Admin could not confirm paid / cancelled / refunded
+   * status. Every send was skipped (fail closed) and the job responds 503.
+   */
+  liveStatusUnavailable?: "missing_shopify_admin" | "shopify_lookup_failed";
 }
 
 export interface ReviewRequestsJobResult {
@@ -130,6 +144,10 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   const staleAfterMs = deps.staleClaimMs ?? DEFAULT_JOB_STALE_CLAIM_MS;
   const sendTimeoutMs = deps.sendTimeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
   const log = deps.log ?? ((e) => console.info("[review-requests]", JSON.stringify(e)));
+  const elapsedClock = deps.elapsedClock ?? Date.now;
+  const startedAtMs = elapsedClock();
+  const sendBudgetMs = deps.sendBudgetMs ?? DEFAULT_SEND_BUDGET_MS;
+  const canStartSend = () => elapsedClock() - startedAtMs < sendBudgetMs;
 
   if (!deps.reviewStore || (enabled && !deps.emailStore)) {
     log({ event: "not_configured", reason: "missing_database", enabled });
@@ -151,10 +169,22 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   const candidateCutoff = new Date(currentNow.getTime() - maxAgeDays * DAY_MS);
   const renewalCutoff = new Date(currentNow.getTime() - schedule.renewalCooldownDays * DAY_MS);
 
-  const [candidates, initialRecentRequests] = await Promise.all([
+  // Orders that shipped before the first live run are the pre-enable backlog: they are never
+  // emailed implicitly (only explicit `review_backfill` seeds are). Dry runs preview "enable now".
+  const sendingEnabledAt = enabled
+    ? await deps.reviewStore.recordReviewSendingEnabled(currentNow)
+    : (await deps.reviewStore.getReviewSendingEnabledAt()) ?? currentNow;
+
+  const [unorderedCandidates, initialRecentRequests] = await Promise.all([
     deps.reviewStore.listCandidateOrders(candidateCutoff),
     deps.reviewStore.listRecentReviewRequests(renewalCutoff),
   ]);
+
+  // Oldest shipment first, so an initial subscription order is sent and recorded in
+  // `recentRequests` before any later renewal of the same product is evaluated (120d cooldown).
+  const candidates = [...unorderedCandidates].sort(
+    (a, b) => candidateFirstShippedAtMs(a) - candidateFirstShippedAtMs(b) || a.orderId.localeCompare(b.orderId),
+  );
 
   // Track recent requests live within this run too so two renewals for the same customer
   // in the same batch cannot both send.
@@ -164,11 +194,11 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   // (avoiding unnecessary Admin API calls for brand-new shipments or terminal rows).
   const needsLiveCheckIds = candidates
     .filter((c) => {
+      // A skipped request is terminal: no request and therefore no reminder can follow it.
+      if (c.reviewRequest?.status === "skipped") return false;
       const reqDone =
         c.reviewRequest &&
-        (c.reviewRequest.status === "sent" ||
-          c.reviewRequest.status === "skipped" ||
-          c.reviewRequest.status === "sent_unconfirmed");
+        (c.reviewRequest.status === "sent" || c.reviewRequest.status === "sent_unconfirmed");
       const remDone =
         c.reviewReminder &&
         (c.reviewReminder.status === "sent" ||
@@ -181,19 +211,26 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
 
   let liveStatuses = new Map<string, OrderLiveStatus | null>();
   let liveLookupPerformed = false;
-  if (deps.orderStatusLookup && needsLiveCheckIds.length > 0) {
+  let liveStatusUnavailable: ReviewRequestsJobSummary["liveStatusUnavailable"];
+  if (!deps.orderStatusLookup) {
+    if (enabled) {
+      liveStatusUnavailable = "missing_shopify_admin";
+      log({ event: "not_configured", reason: "missing_shopify_admin", enabled: true });
+    }
+  } else if (needsLiveCheckIds.length > 0) {
     try {
       liveStatuses = await deps.orderStatusLookup(needsLiveCheckIds);
       liveLookupPerformed = true;
     } catch (error) {
       const msg = error instanceof Error ? error.message.slice(0, 160) : "unknown_error";
       log({ event: "shopify_order_status_lookup_failed", enabled, error: msg });
-      if (enabled) {
-        // Fail closed on live sends when Shopify Admin cannot confirm cancellations/refunds.
-        return { status: 503, body: { ok: false, error: "Could not verify live Shopify order statuses", reason: "shopify_lookup_failed" } };
-      }
+      if (enabled) liveStatusUnavailable = "shopify_lookup_failed";
     }
   }
+  const liveCheckedIds = new Set(liveLookupPerformed ? needsLiveCheckIds : []);
+  // Live sends fail CLOSED: without a fresh Shopify Admin answer for an order (lookup missing,
+  // failed, or not run for it) eligibility skips it as `live_status_unverified`, non-terminal.
+  const requireLiveStatus = enabled;
 
   const skippedByReason: Record<string, number> = {};
   let eligibleRequests = 0;
@@ -213,7 +250,8 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
     );
     const emailHash = orderEmail ? hashEmailForSuppression(orderEmail) : null;
     const isSuppressed = await deps.reviewStore.isSuppressed({ orderId: candidate.orderId, emailHash });
-    const liveStatus = liveLookupPerformed ? liveStatuses.get(candidate.orderId) ?? null : undefined;
+    const checkedLive = liveCheckedIds.has(candidate.orderId);
+    const liveStatus = checkedLive ? liveStatuses.get(candidate.orderId) ?? null : undefined;
 
     // 1. Evaluate initial review_request if not yet sent/terminal.
     const reqDecision = evaluateReviewRequestEligibility({
@@ -222,13 +260,15 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
       recentRequests,
       isSuppressed,
       liveStatus,
-      liveLookupPerformed,
+      liveLookupPerformed: checkedLive,
+      requireLiveStatus,
+      sendingEnabledAt,
       config: schedule,
     });
 
     if (reqDecision.eligible) {
       eligibleRequests += 1;
-      if (enabled && sentRequests + sentReminders < maxSends) {
+      if (enabled && sentRequests + sentReminders < maxSends && canStartSend()) {
         const outcome = await dispatchReviewEmail({
           kind: "review_request",
           orderId: reqDecision.orderId,
@@ -303,13 +343,14 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
       hasAnyReview,
       isSuppressed,
       liveStatus,
-      liveLookupPerformed,
+      liveLookupPerformed: checkedLive,
+      requireLiveStatus,
       config: schedule,
     });
 
     if (remDecision.eligible) {
       eligibleReminders += 1;
-      if (enabled && sentRequests + sentReminders < maxSends) {
+      if (enabled && sentRequests + sentReminders < maxSends && canStartSend()) {
         const outcome = await dispatchReviewEmail({
           kind: "review_reminder",
           orderId: remDecision.orderId,
@@ -352,7 +393,7 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   }
 
   const summary: ReviewRequestsJobSummary = {
-    ok: true,
+    ok: !liveStatusUnavailable,
     enabled,
     scannedOrders: candidates.length,
     eligibleRequests,
@@ -361,6 +402,7 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
     sentReminders,
     failedSends,
     skippedByReason,
+    ...(liveStatusUnavailable ? { liveStatusUnavailable } : {}),
   };
 
   log({
@@ -368,7 +410,8 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
     ...summary,
   });
 
-  return { status: 200, body: summary };
+  // 503 makes a misconfigured or unreachable Shopify Admin visible in cron monitoring.
+  return { status: liveStatusUnavailable ? 503 : 200, body: summary };
 }
 
 async function dispatchReviewEmail(input: {

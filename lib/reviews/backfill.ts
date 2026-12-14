@@ -15,7 +15,7 @@ import {
 } from "./config";
 import { resolveCatalogProductForLine } from "./eligibility";
 import type { AdminHistoricalOrder } from "./shopify-orders";
-import type { BackfillOrderSeed, ReviewDataStore } from "./store";
+import type { BackfillOrderSeed, RecentReviewRequestRecord, ReviewDataStore } from "./store";
 
 export interface BackfillOptions {
   dryRun?: boolean; // defaults to true!
@@ -48,13 +48,24 @@ export async function runReviewBackfill(opts: BackfillOptions): Promise<Backfill
   const sinceDate = new Date(now.getTime() - sinceDays * DAY_MS);
   const renewalSince = new Date(now.getTime() - REVIEW_RENEWAL_COOLDOWN_DAYS * DAY_MS);
 
-  const [existingCandidates, recentRequests, historicalOrders] = await Promise.all([
+  const [existingCandidates, initialRecentRequests, fetchedOrders] = await Promise.all([
     opts.reviewStore.listCandidateOrders(sinceDate),
     opts.reviewStore.listRecentReviewRequests(renewalSince),
     opts.fetchHistoricalOrders({ sinceDate, maxOrders: opts.maxOrders ?? 500 }),
   ]);
 
-  const existingOrderIds = new Set(existingCandidates.map((c) => c.orderId));
+  // Shopify returns newest first. Walk oldest shipment first and record each eligible order as a
+  // simulated request, so a renewal is checked against the initial order (and earlier renewals)
+  // of the same product within this run: dry-run counts and --apply seeds both honour the 120d
+  // cooldown. Unshipped orders sort last; they are skipped below anyway.
+  const shippedMs = (o: AdminHistoricalOrder) => o.firstShippedAt?.getTime() ?? Number.POSITIVE_INFINITY;
+  const historicalOrders = [...fetchedOrders].sort(
+    (a, b) => shippedMs(a) - shippedMs(b) || a.orderId.localeCompare(b.orderId),
+  );
+  const recentRequests: RecentReviewRequestRecord[] = [...initialRecentRequests];
+
+  // listCandidateOrders omits completed orders, so check ledger presence explicitly.
+  const existingOrderIds = await opts.reviewStore.findOrdersInLedger(historicalOrders.map((o) => o.orderId));
   const ineligibleByReason: Record<string, number> = {};
   let alreadyInLedger = 0;
   let eligibleToEnqueue = 0;
@@ -104,6 +115,8 @@ export async function runReviewBackfill(opts: BackfillOptions): Promise<Backfill
 
     if (order.isRenewal) {
       const cooldownMs = REVIEW_RENEWAL_COOLDOWN_DAYS * DAY_MS;
+      // The job sends seeds at roughly the same time, so a simulated request recorded at `now`
+      // blocks a later renewal of the same product exactly as the live job would.
       const recentProducts = new Set<string>();
       for (const req of recentRequests) {
         if (now.getTime() - req.sentAt.getTime() >= cooldownMs) continue;
@@ -125,6 +138,19 @@ export async function runReviewBackfill(opts: BackfillOptions): Promise<Backfill
     }
 
     eligibleToEnqueue += 1;
+    recentRequests.push({
+      orderId: order.orderId,
+      emailHash,
+      customerId: order.customerId,
+      productIds: [
+        ...new Set(catalogLines.flatMap((line) => {
+          const p = resolveCatalogProductForLine(line);
+          return p ? [p.id] : [];
+        })),
+      ],
+      sentAt: now,
+      status: "sent",
+    });
 
     if (!dryRun) {
       const seed: BackfillOrderSeed = {

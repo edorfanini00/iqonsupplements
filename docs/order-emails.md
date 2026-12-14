@@ -108,7 +108,7 @@ When a renewal is recognised, the `order_confirmation` row is written as `skippe
 | `SUPPLEMENTS_SUPPORT_EMAIL` | Support address shown in emails and used as Reply-To | No (optional, default above) |
 | `SUPPLEMENTS_EMAIL_ASSET_ORIGIN` | https origin for email images and links, default `https://www.iqonbody.com` | No (optional) |
 | `SHOPIFY_STORE_DOMAIN`, `SHOPIFY_STOREFRONT_PRIVATE_TOKEN`, `SHOPIFY_API_VERSION` | Storefront API image lookup (existing) | Yes |
-| `SUPPLEMENTS_SHOPIFY_CLIENT_ID`, `SUPPLEMENTS_SHOPIFY_CLIENT_SECRET`, `SUPPLEMENTS_SHOPIFY_STORE_DOMAIN` | Optional Admin API order read (existing client) | Yes (Production only) |
+| `SUPPLEMENTS_SHOPIFY_CLIENT_ID`, `SUPPLEMENTS_SHOPIFY_CLIENT_SECRET`, `SUPPLEMENTS_SHOPIFY_STORE_DOMAIN` | Optional Admin API order read (existing client). **Required before enabling review-request sending** (`docs/review-requests.md`): live review sends fail closed without it | Yes (Production only) |
 | `SUPPLEMENTS_SHOPIFY_ADMIN_TOKEN` | Alternative Admin auth (existing) | No (optional) |
 
 **Sender and support inbox (owner decisions):** order emails are sent from `IQON <info@iqonhealth.com>` (there is no `orders@` mailbox). `iqonhealth.com` is already verified in Resend, so no new domain verification is needed. The `SUPPLEMENTS_RESEND_API_KEY` set in Vercel must belong to the Resend account where `iqonhealth.com` is verified. Replies go to the same inbox: Reply-To is `info@iqonhealth.com` (`SUPPLEMENTS_SUPPORT_EMAIL` default).

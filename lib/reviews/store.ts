@@ -150,11 +150,30 @@ export interface ReviewDataStore {
   suppressReviewEmails(input: { orderId: string; emailHash?: string | null; source: string }): Promise<void>;
   isSuppressed(input: { orderId: string; emailHash?: string | null }): Promise<boolean>;
   checkRateLimit(key: string, maxCount: number, windowMs: number): Promise<RateLimitCheck>;
+  /**
+   * Distinct order ids with a shipment, backfill seed or in-flight review_request inside the
+   * lookback window, oldest first, excluding orders whose review lifecycle is complete.
+   */
   listCandidateOrders(sinceDate: Date): Promise<LedgerOrderCandidate[]>;
+  /** When live review sending was first enabled, or null if it never has been. */
+  getReviewSendingEnabledAt(): Promise<Date | null>;
+  /** Records the first enable time (insert-if-absent) and returns the stored value. */
+  recordReviewSendingEnabled(at: Date): Promise<Date>;
   listRecentReviewRequests(sinceDate: Date): Promise<RecentReviewRequestRecord[]>;
   getOrderRecipientContext(orderId: string): Promise<OrderRecipientContext | null>;
   enqueueBackfillOrder(seed: BackfillOrderSeed): Promise<"enqueued" | "already_exists">;
+  /** Subset of `orderIds` that already has a shipment, backfill seed or review_request ledger row. */
+  findOrdersInLedger(orderIds: string[]): Promise<Set<string>>;
 }
+
+/** Max distinct orders scanned per job run. */
+export const CANDIDATE_SCAN_LIMIT = 1000;
+/**
+ * Ledger row recording the first live (kill switch on) run. Orders that shipped before it are the
+ * pre-enable backlog and are not emailed unless explicitly seeded by the backfill script.
+ */
+export const REVIEW_ENABLED_MARKER_KIND = "review_requests_enabled";
+export const REVIEW_ENABLED_MARKER_KEY = "first_enabled";
 
 function isUniqueViolation(error: unknown): boolean {
   return !!error && typeof error === "object" && (error as { code?: string }).code === "P2002";
@@ -432,20 +451,34 @@ export function prismaReviewDataStore(
     },
 
     async listCandidateOrders(sinceDate) {
-      // Find all orderIds with a shipment or backfill seed within the lookback window,
-      // plus any orderIds with a sent review_request awaiting a reminder.
-      const triggerRows = await prisma.transactionalEmail.findMany({
-        where: {
-          OR: [
-            { kind: "shipping_confirmation", status: { in: ["sent", "sent_unconfirmed"] }, createdAt: { gte: sinceDate } },
-            { kind: "review_backfill", createdAt: { gte: sinceDate } },
-            { kind: "review_request", status: { in: ["sent", "sent_unconfirmed", "failed", "sending"] }, createdAt: { gte: sinceDate } },
-          ],
-        },
-        select: { orderId: true },
-        take: 1000,
-      });
-      const orderIds = [...new Set(triggerRows.map((r) => r.orderId).filter((id): id is string => !!id))];
+      // Distinct order ids, oldest trigger first, skipping orders whose review lifecycle is
+      // finished (request skipped, or reminder sent/skipped/sent_unconfirmed). Completed orders
+      // can therefore never crowd newly due orders out of the capped scan. created_at is a UTC
+      // TIMESTAMP(3), so the bound is converted explicitly instead of relying on session TimeZone.
+      const triggerRows = await prisma.$queryRaw<{ order_id: string }[]>`
+        SELECT t."order_id"
+        FROM "supplements_transactional_emails" t
+        WHERE t."order_id" IS NOT NULL
+          AND t."created_at" >= (${sinceDate.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+          AND (
+            (t."kind" = 'shipping_confirmation' AND t."status" IN ('sent', 'sent_unconfirmed'))
+            OR t."kind" = 'review_backfill'
+            OR (t."kind" = 'review_request' AND t."status" IN ('sent', 'sent_unconfirmed', 'failed', 'sending'))
+          )
+          AND NOT EXISTS (
+            SELECT 1
+            FROM "supplements_transactional_emails" done
+            WHERE done."order_id" = t."order_id"
+              AND (
+                (done."kind" = 'review_request' AND done."status" = 'skipped')
+                OR (done."kind" = 'review_reminder' AND done."status" IN ('sent', 'skipped', 'sent_unconfirmed'))
+              )
+          )
+        GROUP BY t."order_id"
+        ORDER BY MIN(t."created_at") ASC, t."order_id" ASC
+        LIMIT ${CANDIDATE_SCAN_LIMIT}
+      `;
+      const orderIds = triggerRows.map((r) => r.order_id);
       if (!orderIds.length) return [];
 
       const allRows = await prisma.transactionalEmail.findMany({
@@ -464,6 +497,39 @@ export function prismaReviewDataStore(
         sendUncertain: row.sendUncertain,
         snapshot: row.snapshot,
       })));
+    },
+
+    async getReviewSendingEnabledAt() {
+      const row = await prisma.transactionalEmail.findUnique({
+        where: { kind_dedupeKey: { kind: REVIEW_ENABLED_MARKER_KIND, dedupeKey: REVIEW_ENABLED_MARKER_KEY } },
+        select: { createdAt: true },
+      });
+      return row?.createdAt ?? null;
+    },
+
+    async recordReviewSendingEnabled(at) {
+      try {
+        const created = await prisma.transactionalEmail.create({
+          data: {
+            kind: REVIEW_ENABLED_MARKER_KIND,
+            dedupeKey: REVIEW_ENABLED_MARKER_KEY,
+            orderId: null,
+            status: "skipped",
+            attempts: 1,
+            lastError: "review_sending_enabled_marker",
+            createdAt: at,
+          },
+          select: { createdAt: true },
+        });
+        return created.createdAt;
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        const existing = await prisma.transactionalEmail.findUniqueOrThrow({
+          where: { kind_dedupeKey: { kind: REVIEW_ENABLED_MARKER_KIND, dedupeKey: REVIEW_ENABLED_MARKER_KEY } },
+          select: { createdAt: true },
+        });
+        return existing.createdAt;
+      }
     },
 
     async listRecentReviewRequests(sinceDate) {
@@ -500,6 +566,19 @@ export function prismaReviewDataStore(
         orderBy: { createdAt: "desc" },
       });
       return extractRecipientFromSnapshots(orderId, rows);
+    },
+
+    async findOrdersInLedger(orderIds) {
+      if (!orderIds.length) return new Set<string>();
+      const rows = await prisma.transactionalEmail.findMany({
+        where: {
+          orderId: { in: orderIds },
+          kind: { in: ["shipping_confirmation", "review_backfill", "review_request"] },
+        },
+        select: { orderId: true },
+        distinct: ["orderId"],
+      });
+      return new Set(rows.map((r) => r.orderId).filter((id): id is string => !!id));
     },
 
     async enqueueBackfillOrder(seed) {

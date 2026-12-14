@@ -16,7 +16,7 @@ import {
   validateReviewSubmission,
 } from "../../lib/reviews/moderation";
 import { queryPublishedReviewsFromStore } from "../../lib/reviews/public";
-import type { AdminHistoricalOrder, OrderLiveStatus } from "../../lib/reviews/shopify-orders";
+import type { AdminHistoricalOrder, OrderLiveStatus, OrderStatusLookup } from "../../lib/reviews/shopify-orders";
 import {
   groupLedgerCandidates,
   isObjectiveRejectionReason,
@@ -39,6 +39,7 @@ import {
   verifyUnsubscribeToken,
 } from "../../lib/reviews/token";
 import { handleUnsubscribePost } from "../../lib/reviews/unsubscribe";
+import { readFileSync } from "node:fs";
 import { FakeSender, MemoryStore } from "../orders/memory";
 
 const TOKEN_SECRET = "unit-test-review-token-secret-high-entropy-2026";
@@ -50,6 +51,10 @@ class MemoryReviewDataStore implements ReviewDataStore {
   suppressions = new Set<string>();
   rateLimits = new Map<string, { count: number; expiresAt: number }>();
   backfills = new Map<string, { seed: BackfillOrderSeed; createdAt: number }>();
+  /** First live-run marker (mirrors the `review_requests_enabled` ledger row). */
+  sendingEnabledAt: Date | null = null;
+  /** Records each listCandidateOrders call result order for assertions. */
+  lastCandidateOrderIds: string[] = [];
 
   constructor(
     public emailStore: MemoryStore,
@@ -226,20 +231,54 @@ class MemoryReviewDataStore implements ReviewDataStore {
     return list;
   }
 
+  /** Mirrors the Postgres query: distinct ids, oldest trigger first, completed lifecycles excluded. */
   async listCandidateOrders(sinceDate: Date) {
     const entries = this.rawLedgerEntries();
-    const orderIds = [
-      ...new Set(
-        entries
-          .filter(
-            (e) =>
-              e.createdAt.getTime() >= sinceDate.getTime() &&
-              (e.kind === "shipping_confirmation" || e.kind === "review_backfill" || e.kind === "review_request"),
-          )
-          .map((e) => e.orderId),
-      ),
-    ];
+    const completed = new Set(
+      entries
+        .filter(
+          (e) =>
+            (e.kind === "review_request" && e.status === "skipped") ||
+            (e.kind === "review_reminder" && ["sent", "skipped", "sent_unconfirmed"].includes(e.status)),
+        )
+        .map((e) => e.orderId),
+    );
+    const firstTrigger = new Map<string, number>();
+    for (const e of entries) {
+      if (!e.orderId || completed.has(e.orderId) || e.createdAt.getTime() < sinceDate.getTime()) continue;
+      const trigger =
+        (e.kind === "shipping_confirmation" && ["sent", "sent_unconfirmed"].includes(e.status)) ||
+        e.kind === "review_backfill" ||
+        (e.kind === "review_request" && ["sent", "sent_unconfirmed", "failed", "sending"].includes(e.status));
+      if (!trigger) continue;
+      const prev = firstTrigger.get(e.orderId);
+      if (prev === undefined || e.createdAt.getTime() < prev) firstTrigger.set(e.orderId, e.createdAt.getTime());
+    }
+    const orderIds = [...firstTrigger.entries()]
+      .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
+      .slice(0, 1000)
+      .map(([id]) => id);
+    this.lastCandidateOrderIds = orderIds;
     return groupLedgerCandidates(orderIds, entries);
+  }
+
+  async getReviewSendingEnabledAt() {
+    return this.sendingEnabledAt;
+  }
+
+  async recordReviewSendingEnabled(at: Date) {
+    this.sendingEnabledAt ??= at;
+    return this.sendingEnabledAt;
+  }
+
+  async findOrdersInLedger(orderIds: string[]) {
+    const present = new Set<string>();
+    for (const e of this.rawLedgerEntries()) {
+      if (["shipping_confirmation", "review_backfill", "review_request"].includes(e.kind) && orderIds.includes(e.orderId)) {
+        present.add(e.orderId);
+      }
+    }
+    return present;
   }
 
   async listRecentReviewRequests(sinceDate: Date): Promise<RecentReviewRequestRecord[]> {
@@ -295,6 +334,27 @@ class MemoryReviewDataStore implements ReviewDataStore {
     this.backfills.set(seed.orderId, { seed, createdAt: this.clock() });
     return "enqueued";
   }
+}
+
+/** Shopify Admin stub: every requested order is paid, not cancelled, not refunded. */
+function paidLookup(calls: string[][] = []): OrderStatusLookup {
+  return async (orderIds) => {
+    calls.push([...orderIds]);
+    return new Map(
+      orderIds.map((orderId) => [
+        orderId,
+        {
+          orderId,
+          orderName: null,
+          test: false,
+          cancelled: false,
+          financialStatus: "paid",
+          isRenewal: false,
+          lineItems: [],
+        } satisfies OrderLiveStatus,
+      ]),
+    );
+  };
 }
 
 function seedShippedOrder(
@@ -655,6 +715,8 @@ test("scheduler job: kill switch off sends nothing, enabling sends request then 
   let now = t0;
   const emailStore = new MemoryStore(() => now);
   const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  // Sending was first enabled before these orders shipped, so they are not pre-enable backlog.
+  reviewStore.sendingEnabledAt = new Date(t0 - DAY_MS);
   const sender = new FakeSender();
 
   // Order A (will not review -> gets request + reminder = 2 emails max)
@@ -682,7 +744,7 @@ test("scheduler job: kill switch off sends nothing, enabling sends request then 
     reviewStore,
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup(),
     now: () => new Date(now),
     log: () => {},
   });
@@ -699,7 +761,7 @@ test("scheduler job: kill switch off sends nothing, enabling sends request then 
     reviewStore,
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup(),
     now: () => new Date(now),
     log: () => {},
   });
@@ -716,7 +778,7 @@ test("scheduler job: kill switch off sends nothing, enabling sends request then 
     reviewStore,
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup(),
     now: () => new Date(now),
     log: () => {},
   });
@@ -742,7 +804,7 @@ test("scheduler job: kill switch off sends nothing, enabling sends request then 
     reviewStore,
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup(),
     now: () => new Date(now),
     log: () => {},
   });
@@ -759,18 +821,20 @@ test("scheduler job: kill switch off sends nothing, enabling sends request then 
     reviewStore,
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup(),
     now: () => new Date(now),
     log: () => {},
   });
   assert.equal(sender.sent.length, 3);
 });
 
-test("delayed first request (e.g. kill switch enabled at day 25) still waits a full 7 days before reminder", async () => {
+test("delayed first request (e.g. first sent at day 25) still waits a full 7 days before reminder", async () => {
   const t0 = Date.UTC(2026, 10, 1, 14, 0, 0);
   let now = t0 + 25 * DAY_MS;
   const emailStore = new MemoryStore(() => now);
   const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  // Sending was first enabled before these orders shipped, so they are not pre-enable backlog.
+  reviewStore.sendingEnabledAt = new Date(t0 - DAY_MS);
   const sender = new FakeSender();
   seedShippedOrder(emailStore, { orderId: "4001", shippedAtMs: t0, titles: ["Creatine Monohydrate"] });
 
@@ -781,7 +845,7 @@ test("delayed first request (e.g. kill switch enabled at day 25) still waits a f
     reviewStore,
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup(),
     now: () => new Date(now),
     log: () => {},
   });
@@ -795,7 +859,7 @@ test("delayed first request (e.g. kill switch enabled at day 25) still waits a f
     reviewStore,
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup(),
     now: () => new Date(now),
     log: () => {},
   });
@@ -809,7 +873,7 @@ test("delayed first request (e.g. kill switch enabled at day 25) still waits a f
     reviewStore,
     sender,
     imageLookup: null,
-    orderStatusLookup: null,
+    orderStatusLookup: paidLookup(),
     now: () => new Date(now),
     log: () => {},
   });
@@ -1133,4 +1197,351 @@ test("PDP productJsonLd emits aggregateRating and Review ONLY when real publishe
   });
   assert.equal(Array.isArray(withReviews.review), true);
   assert.equal((withReviews.review as unknown[]).length, 2);
+});
+
+// ---------------------------------------------------------------------------------------------
+// Fix round 1 (PR #57): regression tests for review findings A-B1, B-B1, B-B2, B-NB1, A-N1..N9.
+// ---------------------------------------------------------------------------------------------
+
+function creatineLine(id: string) {
+  return {
+    id,
+    productId: null,
+    variantId: null,
+    title: "Creatine Monohydrate",
+    variantTitle: null,
+    quantity: 1,
+    unitPrice: "39.00",
+    lineTotal: "39.00",
+    sellingPlanName: null,
+    requiresShipping: true,
+    imageUrl: null,
+  };
+}
+
+function seedBackfill(
+  reviewStore: MemoryReviewDataStore,
+  opts: { orderId: string; isRenewal: boolean; shippedAtMs: number; createdAtMs: number; email?: string },
+) {
+  reviewStore.backfills.set(opts.orderId, {
+    createdAt: opts.createdAtMs,
+    seed: {
+      orderId: opts.orderId,
+      orderName: `#${opts.orderId}`,
+      email: opts.email ?? "subscriber@example.com",
+      customerId: "771",
+      firstName: "Riley",
+      fullName: "Riley Chen",
+      test: false,
+      isRenewal: opts.isRenewal,
+      firstShippedAt: new Date(opts.shippedAtMs).toISOString(),
+      lineItems: [creatineLine(`${opts.orderId}01`)],
+    },
+  });
+}
+
+test("A-B1: live sending fails CLOSED when the Shopify Admin status lookup is unconfigured or errors", async () => {
+  const t0 = Date.UTC(2026, 10, 1, 14, 0, 0);
+  const now = t0 + 14 * DAY_MS;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  reviewStore.sendingEnabledAt = new Date(t0 - DAY_MS);
+  const sender = new FakeSender();
+  seedShippedOrder(emailStore, { orderId: "9101", shippedAtMs: t0, titles: ["Creatine Monohydrate"] });
+  const events: Record<string, unknown>[] = [];
+  const base = {
+    env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: TOKEN_SECRET },
+    emailStore,
+    reviewStore,
+    sender,
+    imageLookup: null,
+    now: () => new Date(now),
+    log: (e: Record<string, unknown>) => events.push(e),
+  };
+
+  // 1. Admin credentials missing -> no send, reason recorded, 503 for cron monitoring.
+  const missing = await runReviewRequestsJob({ ...base, orderStatusLookup: null });
+  assert.equal(missing.status, 503);
+  const missingBody = missing.body as { ok: boolean; sentRequests: number; liveStatusUnavailable?: string; skippedByReason: Record<string, number> };
+  assert.equal(missingBody.ok, false);
+  assert.equal(missingBody.liveStatusUnavailable, "missing_shopify_admin");
+  assert.equal(missingBody.sentRequests, 0);
+  assert.equal(missingBody.skippedByReason["request:live_status_unverified"], 1);
+  assert.equal(sender.attempts.length, 0);
+  assert.ok(events.some((e) => e.event === "not_configured" && e.reason === "missing_shopify_admin"));
+  // Not terminal: no ledger row, so the order is sent once the lookup is configured.
+  assert.equal(emailStore.get("review_request", "9101"), undefined);
+
+  // 2. Admin lookup throws -> same fail-closed behaviour.
+  const failing = await runReviewRequestsJob({
+    ...base,
+    orderStatusLookup: async () => {
+      throw new Error("shopify_admin_http_502");
+    },
+  });
+  assert.equal(failing.status, 503);
+  assert.equal((failing.body as { liveStatusUnavailable?: string }).liveStatusUnavailable, "shopify_lookup_failed");
+  assert.equal((failing.body as { sentRequests: number }).sentRequests, 0);
+  assert.equal(sender.attempts.length, 0);
+
+  // 3. Admin says cancelled -> terminal skip recorded, still no send.
+  seedShippedOrder(emailStore, { orderId: "9102", shippedAtMs: t0, titles: ["NMN"] });
+  const cancelledLookup: OrderStatusLookup = async (ids) =>
+    new Map(ids.map((orderId) => [orderId, {
+      orderId, orderName: null, test: false, cancelled: orderId === "9102", financialStatus: "paid" as const, isRenewal: false, lineItems: [],
+    }]));
+  const mixed = await runReviewRequestsJob({ ...base, orderStatusLookup: cancelledLookup });
+  assert.equal(mixed.status, 200);
+  assert.equal(sender.sent.length, 1);
+  assert.equal(sender.sent[0]!.idempotencyKey, "review-request/9101");
+  assert.equal(emailStore.get("review_request", "9102")?.status, "skipped");
+  assert.equal(emailStore.get("review_request", "9102")?.lastError, "cancelled");
+
+  // 4. Dry run (kill switch off) still reports counts without Admin credentials.
+  const dry = await runReviewRequestsJob({ ...base, env: { REVIEW_REQUESTS_ENABLED: "false" }, orderStatusLookup: null });
+  assert.equal(dry.status, 200);
+});
+
+test("B-B2: job evaluates oldest shipment first so an initial subscription order blocks same-run renewals (120d)", async () => {
+  const T = Date.UTC(2026, 11, 1, 14, 0, 0);
+  const emailStore = new MemoryStore(() => T);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => T);
+  const sender = new FakeSender();
+  // Seeds enqueued in one backfill pass share created_at; ids sort renewals ahead of the initial order.
+  seedBackfill(reviewStore, { orderId: "5001", isRenewal: true, shippedAtMs: T - 45 * DAY_MS, createdAtMs: T - DAY_MS });
+  seedBackfill(reviewStore, { orderId: "5002", isRenewal: true, shippedAtMs: T - 15 * DAY_MS, createdAtMs: T - DAY_MS });
+  seedBackfill(reviewStore, { orderId: "5003", isRenewal: false, shippedAtMs: T - 75 * DAY_MS, createdAtMs: T - DAY_MS });
+
+  const run = await runReviewRequestsJob({
+    env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: TOKEN_SECRET },
+    emailStore,
+    reviewStore,
+    sender,
+    imageLookup: null,
+    orderStatusLookup: paidLookup(),
+    now: () => new Date(T),
+    log: () => {},
+  });
+  assert.equal(run.status, 200);
+  assert.equal(sender.sent.length, 1, "one review request per product per customer within 120 days");
+  assert.equal(sender.sent[0]!.idempotencyKey, "review-request/5003");
+  assert.equal((run.body as { skippedByReason: Record<string, number> }).skippedByReason["request:renewal_cooldown_120d"], 2);
+});
+
+test("B-B2: backfill walks orders oldest first and accumulates simulated requests (dry-run and apply honour 120d cooldown)", async () => {
+  const T = Date.UTC(2026, 11, 13, 12, 0, 0);
+  const emailStore = new MemoryStore(() => T);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => T);
+  const order = (orderId: string, isRenewal: boolean, daysAgo: number): AdminHistoricalOrder => ({
+    orderId,
+    orderName: `#${orderId}`,
+    email: "subscriber@example.com",
+    customerId: "771",
+    firstName: "Riley",
+    fullName: "Riley Chen",
+    test: false,
+    cancelled: false,
+    financialStatus: "paid",
+    isRenewal,
+    firstShippedAt: new Date(T - daysAgo * DAY_MS),
+    shippedLineItems: [creatineLine(`${orderId}01`)],
+  });
+  // Shopify Admin returns newest first (sortKey CREATED_AT, reverse: true).
+  const historical = [order("8103", true, 15), order("8102", true, 45), order("8101", false, 75)];
+
+  const dry = await runReviewBackfill({ now: new Date(T), reviewStore, fetchHistoricalOrders: async () => historical });
+  assert.equal(dry.eligibleToEnqueue, 1);
+  assert.equal(dry.ineligibleByReason.renewal_cooldown_120d, 2);
+
+  const applied = await runReviewBackfill({ dryRun: false, now: new Date(T), reviewStore, fetchHistoricalOrders: async () => historical });
+  assert.equal(applied.enqueued, 1);
+  assert.deepEqual([...reviewStore.backfills.keys()], ["8101"]);
+});
+
+test("B-NB1: a skipped review_request is terminal and is never re-queried against Shopify Admin", async () => {
+  const t0 = Date.UTC(2026, 10, 1, 14, 0, 0);
+  const now = t0 + 14 * DAY_MS;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  reviewStore.sendingEnabledAt = new Date(t0 - DAY_MS);
+  seedShippedOrder(emailStore, { orderId: "9201", shippedAtMs: t0, titles: ["NMN"] });
+  seedShippedOrder(emailStore, { orderId: "9202", shippedAtMs: t0, titles: ["NMN"] });
+  emailStore.rows.set("review_request:9201", {
+    kind: "review_request",
+    dedupeKey: "9201",
+    orderId: "9201",
+    status: "skipped",
+    attempts: 1,
+    claimToken: "tok",
+    claimedAt: now - DAY_MS,
+    createdAt: now - DAY_MS,
+    sendUncertain: false,
+    messageId: null,
+    lastError: "cancelled",
+    snapshot: null,
+  });
+  // Even if a store returned the finished order, the job must not spend an Admin call on it.
+  reviewStore.listCandidateOrders = async (sinceDate: Date) => {
+    void sinceDate;
+    return groupLedgerCandidates(["9201", "9202"], (reviewStore as unknown as { rawLedgerEntries(): RawLedgerEntry[] }).rawLedgerEntries());
+  };
+  const calls: string[][] = [];
+  await runReviewRequestsJob({
+    env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: TOKEN_SECRET },
+    emailStore,
+    reviewStore,
+    sender: new FakeSender(),
+    imageLookup: null,
+    orderStatusLookup: paidLookup(calls),
+    now: () => new Date(now),
+    log: () => {},
+  });
+  assert.deepEqual(calls, [["9202"]]);
+});
+
+test("B-B1 (memory mirror): candidates are distinct, oldest first, and exclude completed lifecycles", async () => {
+  const t0 = Date.UTC(2026, 10, 1, 14, 0, 0);
+  const emailStore = new MemoryStore(() => t0);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => t0);
+  seedShippedOrder(emailStore, { orderId: "9502", shippedAtMs: t0 + DAY_MS, titles: ["NMN"] });
+  seedShippedOrder(emailStore, { orderId: "9501", shippedAtMs: t0 + 2 * DAY_MS, titles: ["NMN"] });
+  seedShippedOrder(emailStore, { orderId: "9503", shippedAtMs: t0, titles: ["NMN"] });
+  emailStore.rows.set("review_reminder:9503", {
+    kind: "review_reminder", dedupeKey: "9503", orderId: "9503", status: "sent", attempts: 1, claimToken: "t",
+    claimedAt: t0, createdAt: t0, sendUncertain: false, messageId: "m", lastError: null, snapshot: null,
+  });
+  const candidates = await reviewStore.listCandidateOrders(new Date(t0 - DAY_MS));
+  assert.deepEqual(candidates.map((c) => c.orderId), ["9502", "9501"]);
+});
+
+test("A-N1: first enabled run does not email the pre-enable backlog; post-enable orders and explicit backfill seeds are sent", async () => {
+  const T = Date.UTC(2026, 11, 1, 14, 0, 0);
+  let now = T;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  const sender = new FakeSender();
+  seedShippedOrder(emailStore, { orderId: "9301", shippedAtMs: T - 20 * DAY_MS, titles: ["Creatine Monohydrate"] });
+  seedBackfill(reviewStore, { orderId: "9302", isRenewal: false, shippedAtMs: T - 20 * DAY_MS, createdAtMs: T - DAY_MS, email: "seeded@example.com" });
+  const deps = () => ({
+    emailStore,
+    reviewStore,
+    sender,
+    imageLookup: null,
+    orderStatusLookup: paidLookup(),
+    now: () => new Date(now),
+    log: () => {},
+  });
+
+  // Dry run previews "enable now": only the explicit seed would send; nothing is recorded.
+  const dry = await runReviewRequestsJob({ ...deps(), env: { REVIEW_REQUESTS_ENABLED: "false" } });
+  const dryBody = dry.body as { eligibleRequests: number; skippedByReason: Record<string, number> };
+  assert.equal(dryBody.eligibleRequests, 1);
+  assert.equal(dryBody.skippedByReason["request:shipped_before_enable"], 1);
+  assert.equal(reviewStore.sendingEnabledAt, null);
+
+  // First live run records the enable time and sends only the seeded order.
+  const live = await runReviewRequestsJob({ ...deps(), env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: TOKEN_SECRET } });
+  assert.equal(live.status, 200);
+  assert.equal(reviewStore.sendingEnabledAt?.getTime(), T);
+  assert.deepEqual(sender.sent.map((m) => m.idempotencyKey), ["review-request/9302"]);
+  assert.equal(emailStore.get("review_request", "9301")?.lastError, "shipped_before_enable");
+
+  // An order shipped after enable is sent when due.
+  seedShippedOrder(emailStore, { orderId: "9303", email: "fresh@example.com", shippedAtMs: T + DAY_MS, titles: ["NMN"] });
+  now = T + 15 * DAY_MS;
+  await runReviewRequestsJob({ ...deps(), env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: TOKEN_SECRET } });
+  assert.deepEqual(
+    sender.sent.map((m) => m.idempotencyKey).filter((k) => k?.startsWith("review-request/")),
+    ["review-request/9302", "review-request/9303"],
+  );
+  assert.equal(reviewStore.sendingEnabledAt?.getTime(), T, "enable marker is never moved by later runs");
+});
+
+test("A-N5: job stops starting new sends once the wall-clock send budget is spent", async () => {
+  const t0 = Date.UTC(2026, 10, 1, 14, 0, 0);
+  const now = t0 + 14 * DAY_MS;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  reviewStore.sendingEnabledAt = new Date(t0 - DAY_MS);
+  for (const id of ["9401", "9402", "9403"]) {
+    seedShippedOrder(emailStore, { orderId: id, email: `c${id}@example.com`, shippedAtMs: t0, titles: ["NMN"] });
+  }
+  let wall = 0;
+  const sender = new FakeSender();
+  const originalSend = sender.send.bind(sender);
+  sender.send = async (...args: Parameters<FakeSender["send"]>) => {
+    wall += 25_000;
+    return originalSend(...args);
+  };
+  const run = await runReviewRequestsJob({
+    env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: TOKEN_SECRET },
+    emailStore,
+    reviewStore,
+    sender,
+    imageLookup: null,
+    orderStatusLookup: paidLookup(),
+    sendBudgetMs: 40_000,
+    elapsedClock: () => wall,
+    now: () => new Date(now),
+    log: () => {},
+  });
+  assert.equal((run.body as { eligibleRequests: number }).eligibleRequests, 3);
+  assert.equal(sender.sent.length, 2);
+  // The unsent order has no claim, so tomorrow's run picks it up normally.
+  assert.equal(emailStore.get("review_request", "9403"), undefined);
+});
+
+test("A-N8: unsubscribe body read is bounded (oversized body rejected without suppressing)", async () => {
+  const t0 = Date.UTC(2026, 11, 13, 12, 0, 0);
+  const emailStore = new MemoryStore(() => t0);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => t0);
+  const token = signUnsubscribeToken({ orderId: "7101", issuedAtMs: t0 }, TOKEN_SECRET);
+  const res = await handleUnsubscribePost(
+    new Request("https://www.iqondaily.com/api/reviews/unsubscribe", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token, pad: "x".repeat(8192) }),
+    }),
+    { env: { REVIEW_TOKEN_SECRET: TOKEN_SECRET }, reviewStore, now: () => t0 },
+  );
+  assert.equal(res.status, 413);
+  assert.equal(await reviewStore.isSuppressed({ orderId: "7101" }), false);
+
+  // A normal form POST from the confirm page still works.
+  const ok = await handleUnsubscribePost(
+    new Request("https://www.iqondaily.com/api/reviews/unsubscribe", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token }).toString(),
+    }),
+    { env: { REVIEW_TOKEN_SECRET: TOKEN_SECRET }, reviewStore, now: () => t0 },
+  );
+  assert.equal(ok.status, 200);
+  assert.equal(await reviewStore.isSuppressed({ orderId: "7101" }), true);
+});
+
+test("A-N2/A-N3: unsubscribe GET never mutates; review pages keep the token away from Meta and referrers", async () => {
+  const page = readFileSync(new URL("../../app/review/unsubscribe/[token]/page.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /suppressReviewEmails|prismaReviewDataStore/);
+  const client = readFileSync(new URL("../../app/review/unsubscribe/[token]/unsubscribe-client.tsx", import.meta.url), "utf8");
+  assert.match(client, /<form method="post" action="\/api\/reviews\/unsubscribe"/);
+  // No automatic POST on mount: the only fetch is inside the submit handler.
+  assert.doesNotMatch(client, /useEffect\(\(\) => \{[^}]*postUnsubscribe/);
+  for (const file of ["../../app/review/[token]/review-form.tsx", "../../app/review/unsubscribe/[token]/unsubscribe-client.tsx"]) {
+    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /stripReviewTokenFromUrl\(\)/);
+  }
+  const { default: nextConfig } = await import("../../next.config");
+  const rules = (await nextConfig.headers!()) as { source: string; headers: { key: string; value: string }[] }[];
+  for (const source of ["/review", "/review/:path*"]) {
+    const rule = rules.find((r) => r.source === source && r.headers.some((h) => h.key === "Referrer-Policy"));
+    assert.equal(rule?.headers.find((h) => h.key === "Referrer-Policy")?.value, "no-referrer", source);
+  }
+});
+
+test("A-N9: rating must be a number or numeric string (boolean true is not a 1-star rating)", () => {
+  const base = { token: "t".repeat(40), productId: "nmn", title: "", body: "Ten characters at least here.", displayName: "Sam M." };
+  assert.equal(validateReviewSubmission({ ...base, rating: true }).ok, false);
+  assert.equal(validateReviewSubmission({ ...base, rating: "" }).ok, false);
+  assert.equal(validateReviewSubmission({ ...base, rating: 4 }).ok, true);
+  assert.equal(validateReviewSubmission({ ...base, rating: "4" }).ok, true);
 });
