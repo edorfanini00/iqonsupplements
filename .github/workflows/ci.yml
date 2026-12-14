@@ -1,0 +1,88 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Typecheck & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: iqon_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d iqon_test"
+          --health-interval=3s
+          --health-timeout=3s
+          --health-retries=15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          # Matches package.json engines.node ("22.x")
+          node-version: "22"
+          cache: "npm"
+
+      # Standard `npm ci` uses actions/setup-node's ~/.npm cache and runs postinstall (`prisma generate`).
+      # `scripts/install-ci.sh` is a legacy Codex Sites container helper that redirects HOME/npm cache into
+      # `.sites-runtime` and throttles npm to NPM_CONFIG_MAXSOCKETS=1 / NPM_CONFIG_FETCH_RETRIES=0.
+      - name: Install dependencies
+        run: npm ci
+
+      # NOTE: `npm run lint` is excluded due to 123 pre-existing ESLint errors on main (6cf963b)
+      # across app/affiliates/**, app/store-shell.tsx, components/affiliates/**, lib/**, and tests/**
+      # (primarily react-hooks/set-state-in-effect and @typescript-eslint/no-explicit-any).
+      # Tracked as a follow-up so product code is not altered in this CI-only change.
+
+      - name: Typecheck (Next.js)
+        run: npm run typecheck:next
+
+      - name: Apply Prisma migrations to disposable Postgres
+        env:
+          SUPPLEMENTS_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iqon_test
+        run: npx prisma migrate deploy
+
+      # Keep SUPPLEMENTS_DATABASE_URL unset here: tests/orders/store.integration.test.ts refuses to
+      # drop/recreate its ledger table if ORDER_EMAILS_TEST_DATABASE_URL equals SUPPLEMENTS_DATABASE_URL.
+      - name: Order email unit & Postgres integration tests
+        env:
+          ORDER_EMAILS_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iqon_test
+        run: npm run test:order-emails
+
+      - name: Affiliate unit & Postgres ledger tests
+        env:
+          AFFILIATE_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iqon_test
+        run: npm run test:affiliates
+
+      - name: Affiliate & storefront UI unit tests
+        run: npm run test:affiliate-ui
+
+      - name: SEO unit tests
+        run: node --import tsx --test tests/seo/*.test.ts
+
+      - name: Customer account unit & Postgres session tests
+        env:
+          ACCOUNT_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iqon_test?connection_limit=10
+        run: node --import tsx --test --test-concurrency=1 tests/customer-account/*.test.ts
