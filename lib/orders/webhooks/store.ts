@@ -31,7 +31,9 @@ export type EmailKind =
   | "shipping_confirmation"
   | "review_request"
   | "review_reminder"
-  | "review_backfill";
+  | "review_backfill"
+  | "lifecycle_usage"
+  | "lifecycle_reminder";
 export type EmailStatus = "sending" | "sent" | "failed" | "skipped" | "sent_unconfirmed";
 export const TERMINAL_STATUSES: readonly EmailStatus[] = ["sent", "skipped", "sent_unconfirmed"];
 
@@ -96,6 +98,15 @@ export function prismaTransactionalEmailStore(prisma: PrismaClient, now: () => D
       }
       const stale = new Date(at.getTime() - staleAfterMs);
       const windowStart = new Date(at.getTime() - AMBIGUOUS_SEND_WINDOW_MS);
+      if (kind === "lifecycle_usage" || kind === "lifecycle_reminder") {
+        // Lifecycle never automatically repeats an uncertain attempt, even inside
+        // the provider window. A crashed claim is uncertain too. Review/order behavior is unchanged.
+        await table.updateMany({
+          where: { kind, dedupeKey, OR: [{ status: "failed", sendUncertain: true }, { status: "sending", claimedAt: { lt: stale } }] },
+          data: { status: "sent_unconfirmed", claimToken: null, sendUncertain: true, lastError: "lifecycle_send_uncertain" },
+        });
+      }
+
       // last_error is kept until this attempt's outcome overwrites it (see previousError).
       const take = { status: "sending", claimToken: token, claimedAt: at, attempts: { increment: 1 } };
       // Each step is one conditional UPDATE: Postgres re-checks the WHERE clause
