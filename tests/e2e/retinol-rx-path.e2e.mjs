@@ -89,7 +89,7 @@ test('Retinol Rx buying path at 402 and 1440', {timeout: 240000}, async t => {
       assert.ok(fold.price.bottom <= visibleBottom, 'price on the first screen');
       assert.ok(fold.intro.bottom <= visibleBottom, `what it is and who it suits clear of the purchase bar (${fold.intro.bottom} > ${visibleBottom})`);
       assert.equal(fold.buttons.length, 1, `exactly one Add to bag on the first screen: ${fold.buttons}`);
-      assert.match(fold.buttons[0], /^Add to bag \$99(\.00)?$/);
+      assert.match(fold.buttons[0], /^Add to bag \$198(?:\.00)?\s*\$178\.20$/);
       assert.equal(fold.introBg, 'rgba(0, 0, 0, 0)', 'no tinted panel behind the opening copy');
       assert.ok(fold.layers.every(([image, opacity]) => image === 'none' && opacity === '1'), 'no overlay or fade on the opening copy');
       const introText = await page.locator('.retinol-intro').innerText();
@@ -109,17 +109,33 @@ test('Retinol Rx buying path at 402 and 1440', {timeout: 240000}, async t => {
       const guideFollowsBuy = await page.evaluate(() => document.querySelector('.add-to-bag-row').compareDocumentPosition(document.querySelector('.retinol-guide')) & Node.DOCUMENT_POSITION_FOLLOWING);
       assert.ok(guideFollowsBuy, 'guide sits right after the purchase controls');
 
-      // 8. Offer, price and purchase assurance unchanged.
+      // 8. T9 defaults to Buy 2; Buy 1 remains selectable with its own quantity and total.
       const offer = await page.locator('.product-purchase-choices').innerText();
       for (const expected of [/Buy 2, save 10% · Buy 3\+, save 15%/, /\$99/, /\$89\.10/, /\$84\.15/]) assert.match(offer, expected);
+      const buyOne = page.getByRole('radio', {name: /^Buy 1/});
+      const buyTwo = page.getByRole('radio', {name: /^Buy 2/});
+      assert.equal(await buyTwo.getAttribute('aria-checked'), 'true', 'Buy 2 is selected by default');
+      assert.match(await page.locator('.bundle-option.selected').innerText(), /Save 10%[\s\S]*\$178\.20 total/);
+      assert.equal(await page.locator('.add-to-bag-row .quantity span').innerText(), '2');
+      await buyOne.click();
+      assert.equal(await buyOne.getAttribute('aria-checked'), 'true', 'Buy 1 remains selectable');
+      assert.equal(await page.locator('.add-to-bag-row .quantity span').innerText(), '1');
+      assert.match(await page.locator('.add-to-bag-row .button').innerText(), /^Add to bag \$99(\.00)?$/);
+      await buyTwo.click();
+      assert.equal(await buyTwo.getAttribute('aria-checked'), 'true');
+      assert.equal(await page.locator('.add-to-bag-row .quantity span').innerText(), '2');
+      assert.match(await page.locator('.add-to-bag-row .button').innerText(), /^Add to bag \$198(?:\.00)?\s*\$178\.20$/);
       const assurance = await page.locator('.purchase-assurance').innerText();
       assert.match(assurance, /Shipping usually takes 3 to 5 days\. Cost shown at checkout\./);
       assert.match(assurance, /returned within 30 days of delivery/);
 
-      // 6. No empty reviews block, no rating badge.
+      // 6. T3's factual proof remains visible without empty reviews or a rating badge.
       assert.equal(await page.locator('.product-review-link').count(), 0);
-      assert.equal(await page.locator('.customer-reviews').isVisible(), false, 'empty reviews block hidden');
-      assert.equal(await page.locator('.pdp-section-nav a[href="#reviews"]').isVisible(), false);
+      assert.equal(await page.locator('.customer-reviews .reviews-empty').count(), 0);
+      assert.equal(await page.locator('.customer-reviews .review-stars').count(), 0);
+      assert.equal(await page.locator('.customer-reviews .review-proof').isVisible(), true, 'sourced factual proof is visible');
+      assert.match(await page.locator('.customer-reviews').innerText(), /Confidence in the details\./);
+      assert.equal(await page.locator('.pdp-section-nav a[href="#reviews"]').isVisible(), true);
 
       // 5. No cross-sell or comparison block offering overlapping actives.
       assert.equal(await page.locator('#compare').count(), 0);
@@ -162,13 +178,16 @@ test('Retinol Rx buying path at 402 and 1440', {timeout: 240000}, async t => {
       await page.evaluate(() => {const el = document.querySelector('.product-accordion'); scrollBy(0, el.getBoundingClientRect().top - 140);});
       await shot('ingredients-open');
 
-      // Add to bag opens the cart drawer with one Retinol Rx; the drawer suggests no overlapping active.
+      // Add to bag opens the cart drawer with two Retinol Rx units; the drawer suggests no overlapping active.
       await page.locator('.add-to-bag-row .button:enabled').click();
       await page.locator('.bag-sheet .cart-line').waitFor();
       await page.locator('.bag-sheet .quantity button:enabled').first().waitFor();
       const add = writes.filter(w => w.action === 'add');
       assert.equal(add.length, 1, 'one add request');
-      assert.equal(add[0].quantity, 1);
+      assert.equal(add[0].quantity, 2);
+      assert.equal(await page.locator('.bag-sheet .cart-line .quantity span').innerText(), '2');
+      assert.match(await page.locator('.bag-sheet .cart-line .bag-price > span').innerText(), /^\$178\.20$/);
+      assert.match(await page.locator('.bag-sheet .bag-summary').innerText(), /Subtotal\s*\$178\.20/);
       assert.match(await page.locator('.bag-sheet .cart-line').first().innerText(), /Retinol Rx/);
       assert.equal(await page.locator('.bag-sheet .bag-recommend').count(), 0, 'no unconfirmed pairing in the bag');
       await page.getByRole('link', {name: 'Secure checkout', exact: true}).waitFor();
