@@ -43,7 +43,7 @@ try {
         for (const name of [/^Buy 1/, /^Buy 3\+/, /^Buy 2/]) {
           const option = page.getByRole("radio", { name });
           await option.click();
-          await page.waitForFunction(() => !document.querySelector('.add-to-bag-row button')?.disabled);
+          await page.locator('.add-to-bag-row .button:enabled').waitFor();
           assert.equal(await option.getAttribute("aria-checked"), "true");
           assert.equal(await facts.innerText(), text, "Single-container basis stays explicit across bundle tiers");
         }
