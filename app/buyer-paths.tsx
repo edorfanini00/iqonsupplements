@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ArrowUpRight } from "lucide-react";
 import { useStore } from "./store-shell";
 import { formatLabel } from "@/lib/departments";
-import { productGuides, sectionFact, sectionProducts } from "@/lib/buyer-paths";
+import { buyerPathHref, productGuides, sectionFact, sectionProducts } from "@/lib/buyer-paths";
 import type { JournalArticle } from "@/lib/journal";
 import type { Product } from "@/lib/catalog";
 
@@ -16,7 +16,7 @@ export function GuideSectionProducts({section}:{section:JournalArticle["sections
 
 /** Reciprocal links from a supplement page to the guides that discuss it or its format. */
 export function ProductGuides({product}:{product:Product}) {
- const guides=productGuides(product);
- if(!guides.length)return null;
- return <aside className="product-guides" aria-label="Related guides"><p className="eyebrow">GUIDES</p>{guides.map(g=><Link key={g.slug} className="under-link" href={`/journal/${g.slug}`}>{g.title.replace(/\.$/,"")}<ArrowUpRight size={15}/></Link>)}</aside>;
+ const guides=productGuides(product);const path=buyerPathHref(product);
+ if(!guides.length&&!path)return null;
+ return <aside className="product-guides" aria-label="Related guides"><p className="eyebrow">GUIDES</p>{path&&<Link className="under-link" href={path}>Explore {product.category==="skincare"?"skincare roles":"this product path"}<ArrowUpRight size={15}/></Link>}{guides.map(g=><Link key={g.slug} className="under-link" href={`/journal/${g.slug}`}>{g.title.replace(/\.$/,"")}<ArrowUpRight size={15}/></Link>)}</aside>;
 }

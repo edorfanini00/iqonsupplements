@@ -55,7 +55,7 @@ it('live: skincare and all-products headers and the department link describe ski
  set('live',catalog(activeSkincareIds));
  const skin=render(React.createElement(CollectionPage,{category:'skincare'})).container;
  expect(subtitle(skin)).toBe('Cleanse. Treat. Moisturize. Ready to order now.');
- expect(skin.querySelectorAll('article')).toHaveLength(8);
+ expect(skin.querySelectorAll('.direct-catalog-grid article')).toHaveLength(8);
  cleanup();
  const all=render(React.createElement(CollectionPage,{category:'all'})).container;
  expect(subtitle(all)).toBe('Shop IQON supplements and skincare, ready to order now.');
