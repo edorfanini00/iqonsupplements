@@ -19,7 +19,7 @@ export function SkincareProductStory({product:p,comparison,mode}:{product:Produc
   if(!story||!copy||!skin||!visual) return null;
   return <div className="product-experience skincare-pdp-story skin-visual-story">
     <nav className="pdp-section-nav" aria-label="Product information">
-      <a href="#product-benefits">The benefits</a><a href="#product-formula">Inside the formula</a><a href="#product-routine">Your routine</a><a href="#compare">Find your fit</a><a href="#product-questions">FAQs</a><a href="#reviews">Reviews</a>
+      <a href="#product-benefits">The benefits</a><a href="#product-formula">Inside the formula</a><a href="#product-routine">Your routine</a>{comparison.length>1&&<a href="#compare">Find your fit</a>}<a href="#product-questions">FAQs</a><a href="#reviews">Reviews</a>
     </nav>
 
     <section id="product-benefits" className="skin-story-section skin-story-benefits" aria-labelledby="benefits-heading">
@@ -36,7 +36,7 @@ export function SkincareProductStory({product:p,comparison,mode}:{product:Produc
       <SkincareVisualRoutine id={p.id} name={p.name} size={skin.size} directions={skin.directions} story={story} visual={visual}/>
     </section>
 
-    <section id="compare" className="skin-story-section skin-story-compare" aria-labelledby="comparison-heading">
+    {comparison.length>1&&<section id="compare" className="skin-story-section skin-story-compare" aria-labelledby="comparison-heading">
       <div className="skin-routine-heading"><div><p className="skin-kicker">THE IQON SKINCARE EDIT</p><h2 id="comparison-heading">Find your place<br/>in the routine.</h2></div><div><p>See what each step brings to your routine, from its key ingredients to when you use it.</p><Link href="/collections/skincare" className="skin-story-link">Explore the collection <ArrowUpRight size={17}/></Link></div></div>
       <p className="skin-compare-scroll-hint">Swipe to compare <ArrowRight size={14} aria-hidden="true"/></p>
       <div className="skin-compare-scroll" role="region" aria-label="Compare skincare formulas" tabIndex={0}>
@@ -53,7 +53,7 @@ export function SkincareProductStory({product:p,comparison,mode}:{product:Produc
         </table>
       </div>
       <p className="skin-comparison-note">Choose steps to suit your skin. These formulas are shown for comparison; they do not all need to be layered together.</p>
-    </section>
+    </section>}
 
     <section id="product-questions" className="skin-story-section skin-story-faq" aria-labelledby="questions-heading">
       <div className="skin-faq-heading"><div><p className="skin-kicker">A LITTLE MORE CLARITY</p><h2 id="questions-heading">Your questions,<br/>answered.</h2></div><Link href="/help" className="skin-story-link">Ask IQON <ArrowUpRight size={17}/></Link></div>
