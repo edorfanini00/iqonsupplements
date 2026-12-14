@@ -4,7 +4,7 @@ import type { ReviewDataStore } from "../reviews/store";
 import type { OrderStatusLookup } from "../reviews/shopify-orders";
 import type { EmailSender, SendOutcome } from "../orders/webhooks/sender";
 import type { TransactionalEmailStore } from "../orders/webhooks/store";
-import type { DeliveryLookup } from "./delivery";
+import { sameDelivery, type DeliveryLookup } from "./delivery";
 import type { LifecycleStore, Preference } from "./store";
 import { DAY, lifecycleConfig } from "./config";
 import { signLifecycleToken } from "./token";
@@ -22,7 +22,7 @@ export async function runLifecycleJob(d: LifecycleJobDeps) {
   if (!cfg.secret || !d.sender || !d.deliveryLookup || !d.statusLookup || (cfg.usage && !cfg.notBefore)) return { status: 503, body: { ...result, error: "Lifecycle configuration incomplete" } };
   const now = d.now?.() ?? new Date(), clock = d.clock ?? Date.now, started = clock();
   const budget = () => clock() - started < 35_000;
-  const configStillAllows = (kind: "usage" | "reminder") => lifecycleConfig(d.env)[kind];
+  const configStillAllows = (kind: "usage" | "reminder") => lifecycleConfig(d.env)[kind === "usage" ? "usage" : "reminders"];
   async function send(pref: Preference, kind: "usage" | "reminder") {
     if (!budget() || !configStillAllows(kind)) return;
     const snapshot = await d.ledger.getOrderSnapshot(pref.order_id);
@@ -33,7 +33,7 @@ export async function runLifecycleJob(d: LifecycleJobDeps) {
     const fresh = await d.deliveryLookup!(pref.order_id, now);
     const delivery = fresh.find(f => f.fulfillmentId === pref.fulfillment_id);
     // Changed delivery or quantities require investigation; never silently change a consent basis.
-    if (!delivery || JSON.stringify(delivery) !== JSON.stringify(pref.delivery)) { result.held++; return; }
+    if (!delivery || !sameDelivery(delivery, pref.delivery)) { result.held++; return; }
     const secret = cfg.secret!;
     const rendered = renderLifecycleEmail(kind, pref, signLifecycleToken(pref.id, "lifecycle-preferences", secret, now.getTime()), signLifecycleToken(pref.id, "lifecycle-unsubscribe", secret, now.getTime()), reviewBrandConfig(d.env));
     const emailKind = kind === "usage" ? "lifecycle_usage" : "lifecycle_reminder";
@@ -64,6 +64,7 @@ export async function runLifecycleJob(d: LifecycleJobDeps) {
     // Reminders get capacity before discovery. Separate bounded scans avoid starvation by shipped orders.
     if (cfg.reminders) for (const pref of await d.store.due(now)) {
       if (!budget()) break;
+      await d.store.checked(pref.id, now);
       await send(pref, "reminder");
     }
     if (cfg.usage && budget()) {

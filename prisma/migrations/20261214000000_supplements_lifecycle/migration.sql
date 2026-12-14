@@ -10,6 +10,7 @@ CREATE TABLE "supplements_lifecycle_preferences" (
   "consented_at" TIMESTAMP(3),
   "consent_version" TEXT,
   "due_at" TIMESTAMP(3),
+  "checked_at" TIMESTAMP(3),
   "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX "supplements_lifecycle_preferences_due_idx" ON "supplements_lifecycle_preferences" ("status", "due_at");

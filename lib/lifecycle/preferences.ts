@@ -43,7 +43,11 @@ export async function handlePreferences(request: Request, d: PreferenceDeps, pur
   let form = new URLSearchParams(), token = url.searchParams.get("token") ?? "";
   if (request.method === "POST") {
     // Preference changes require a same-origin browser POST. RFC8058 stop requests are purpose-bound separately.
-    if (purpose === "lifecycle-preferences" && request.headers.get("origin") !== url.origin) return html("<h1>Unable to confirm this request.</h1>", 403);
+    const origin = request.headers.get("origin");
+    // no-referrer makes Chromium's native POST Origin null. Fetch Metadata still
+    // attests same-origin navigation; cross-site/sandboxed forms cannot set it.
+    const sameOrigin = origin === url.origin || (origin === "null" && request.headers.get("sec-fetch-site") === "same-origin");
+    if (purpose === "lifecycle-preferences" && !sameOrigin) return html("<h1>Unable to confirm this request.</h1>", 403);
     if (!(request.headers.get("content-type") ?? "").startsWith("application/x-www-form-urlencoded")) return html("<h1>Invalid request.</h1>", 400);
     const body = await readLimitedBody(request, 8192, 1500);
     if (!body.ok) return html("<h1>Request could not be read.</h1>", body.status === 413 ? 413 : 408);

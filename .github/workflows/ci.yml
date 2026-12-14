@@ -104,6 +104,11 @@ jobs:
       - name: Review unit & template tests
         run: node --import tsx --test tests/reviews/unit.test.ts tests/reviews/templates.test.ts
 
+      - name: Lifecycle consent, delivery and Postgres concurrency tests
+        env:
+          LIFECYCLE_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iqon_test
+        run: node --import tsx --test --test-concurrency=1 tests/lifecycle/*.test.ts
+
       # Runs customer-account unit & Postgres session tests, excluding races.test.ts due to a
       # pre-existing Node 22 failure on main (`AbortSignal.timeout(300)` uses an unref'd timer in
       # Node 22, causing the event loop to exit before the simulated hanging-endpoint abort fires;

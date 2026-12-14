@@ -15,6 +15,7 @@ export interface LifecycleStore {
   ensure(delivery: VerifiedDelivery, emailHash: string): Promise<Preference>;
   get(id: string): Promise<Preference | null>;
   due(now: Date): Promise<Preference[]>;
+  checked(id: string, now: Date): Promise<void>;
   suppressed(hash: string): Promise<boolean>;
   suppress(hash: string): Promise<void>;
   consent(id: string, version: number, selection: Selection, now: Date): Promise<boolean>;
@@ -48,7 +49,10 @@ export function prismaLifecycleStore(db: PrismaClient): LifecycleStore {
       return db.$queryRaw<Preference[]>`SELECT p.* FROM supplements_lifecycle_preferences p WHERE status = 'opted_in' AND due_at <= ${now}
         AND NOT EXISTS (SELECT 1 FROM supplements_transactional_emails e WHERE e.kind = 'lifecycle_reminder' AND e.dedupe_key = p.id AND e.status IN ('sent','skipped','sent_unconfirmed'))
         AND NOT EXISTS (SELECT 1 FROM supplements_lifecycle_suppressions s WHERE s.email_hash = p.email_hash)
-        ORDER BY due_at, id LIMIT 25`;
+        ORDER BY checked_at NULLS FIRST, due_at, id LIMIT 25`;
+    },
+    async checked(id, now) {
+      await db.$executeRaw`UPDATE supplements_lifecycle_preferences SET checked_at = ${now} WHERE id = ${id}`;
     },
     async suppressed(hash) {
       const rows = await db.$queryRaw<{ email_hash: string }[]>`SELECT email_hash FROM supplements_lifecycle_suppressions WHERE email_hash = ${hash}`;

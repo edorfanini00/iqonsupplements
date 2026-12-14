@@ -35,3 +35,10 @@ export function shopifyDeliveryLookup(): DeliveryLookup | null {
     return mapDeliveries(data.order, orderId, now);
   };
 }
+
+/** JSONB normalizes object-key order; compare semantic identity, never serialized object insertion order. */
+export function sameDelivery(a: VerifiedDelivery, b: VerifiedDelivery): boolean {
+  const identity = (d: VerifiedDelivery) => JSON.stringify([d.source, d.orderId, d.fulfillmentId, d.deliveredAt,
+    d.products.map(p => [p.lineId, p.handle, p.quantity]).sort((x, y) => String(x[0]).localeCompare(String(y[0])))]);
+  return identity(a) === identity(b);
+}
