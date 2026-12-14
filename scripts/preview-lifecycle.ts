@@ -13,6 +13,7 @@ import { signLifecycleToken } from "../lib/lifecycle/token";
 import { DELIVERY, ENV, NOW, SECRET, preferenceFixture } from "../tests/lifecycle/fixtures";
 const out = resolve(process.argv[2] ?? "/tmp/iqon-lifecycle-previews");
 await mkdir(out, { recursive: true });
+const emailsOnly = process.argv.includes("--emails-only");
 let fixture = await preferenceFixture();
 let origin = "";
 const server = createServer(async (req, res) => {
@@ -26,7 +27,7 @@ const server = createServer(async (req, res) => {
     }
     if (url.pathname === "/usage.html" || url.pathname === "/reminder.html") {
       const p = structuredClone(fixture.pref); p.selection = { product: DELIVERY.products[0], start: "2026-12-10", due: "2027-02-08" };
-      const email = renderLifecycleEmail(url.pathname === "/usage.html" ? "usage" : "reminder", p, signLifecycleToken(p.id, "lifecycle-preferences", SECRET, NOW.getTime()), signLifecycleToken(p.id, "lifecycle-unsubscribe", SECRET, NOW.getTime()), { assetOrigin: origin, siteUrl: `${origin}/`, supportEmail: "info@iqonhealth.com" });
+      const email = renderLifecycleEmail(url.pathname === "/usage.html" ? "usage" : "reminder", p, signLifecycleToken(p.id, "lifecycle-preferences", SECRET, NOW.getTime()), signLifecycleToken(p.id, "lifecycle-unsubscribe", SECRET, NOW.getTime()), { assetOrigin: origin, siteUrl: "https://www.iqondaily.com/", supportEmail: "info@iqonhealth.com" });
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); res.end(email.html); return;
     }
     const file = resolve("public", `.${decodeURIComponent(url.pathname)}`);
@@ -47,10 +48,12 @@ try {
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
 
+    const capture = async (name: string) => { assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); await page.screenshot({ path: resolve(out, `${name}-${variant.name}.png`), fullPage: true }); };
+    if (!emailsOnly) {
     const token = signLifecycleToken(fixture.pref.id, "lifecycle-preferences", SECRET, NOW.getTime());
     const response = await page.goto(`${origin}/api/lifecycle/preferences?token=${token}`);
     assert.equal(response?.status(), 200); assert.equal(fixture.store.changes, 0);
-    const capture = async (name: string) => { assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); await page.screenshot({ path: resolve(out, `${name}-${variant.name}.png`), fullPage: true }); };
+
     await capture("preferences");
     await page.selectOption("#product", "93001");
     await page.getByRole("button", { name: "Review reminder date", exact: true }).click();
@@ -61,12 +64,13 @@ try {
     await page.getByRole("heading", { name: "Your reminder is set." }).waitFor(); assert.equal(fixture.store.changes, 1); await capture("saved");
     await page.getByRole("button", { name: "Stop product guidance and reorder emails", exact: true }).click();
     await page.getByRole("heading", { name: "Your emails are stopped." }).waitFor(); assert.equal(fixture.store.changes, 2); await capture("stopped");
+    }
     for (const kind of ["usage", "reminder"] as const) {
       await page.goto(`${origin}/${kind}.html`); await page.evaluate(() => document.fonts.ready);
       assert.equal(await page.locator("img").evaluateAll(imgs => imgs.every(img => (img as HTMLImageElement).complete && (img as HTMLImageElement).naturalWidth > 0)), true);
       await capture(kind);
     }
-    checks.push(`${variant.name}: safe GET, preview without mutation, unchecked consent, real POST save/stop, no overflow, usage/reminder assets loaded`);
+    checks.push(`${variant.name}: ${emailsOnly ? "email refresh" : "safe GET, preview without mutation, unchecked consent, real POST save/stop"}, no overflow, usage/reminder assets loaded`);
     await context.close();
   }
   const p = fixture.pref; p.selection = { product: DELIVERY.products[0], start: "2026-12-10", due: "2027-02-08" };
@@ -74,6 +78,6 @@ try {
     const rendered = renderLifecycleEmail(kind, p, "SYNTHETIC-PREVIEW-NOT-A-LIVE-TOKEN", "SYNTHETIC-PREVIEW-NOT-A-LIVE-TOKEN");
     await writeFile(resolve(out, `${kind}.html`), rendered.html); await writeFile(resolve(out, `${kind}.txt`), rendered.text);
   }
-  await writeFile(resolve(out, "browser-checks.json"), JSON.stringify({ source: "production handler via synthetic HTTP server; no Next build", checks }, null, 2));
-  console.log(JSON.stringify({ screenshots: 18, checks }));
+  await writeFile(resolve(out, emailsOnly ? "email-browser-checks.json" : "browser-checks.json"), JSON.stringify({ source: "production handler via synthetic HTTP server; no Next build", checks }, null, 2));
+  console.log(JSON.stringify({ screenshots: emailsOnly ? 6 : 18, checks }));
 } finally { await browser.close(); server.closeAllConnections(); await new Promise<void>(r => server.close(() => r())); }
