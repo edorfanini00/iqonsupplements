@@ -45,8 +45,19 @@ test('Retinol Rx buying path at 402 and 1440', {timeout: 240000}, async t => {
     const context = await browser.newContext({viewport: {width, height}, deviceScaleFactor: shots ? dpr : 1, reducedMotion: 'reduce'});
     context.setDefaultTimeout(15000);
     const writes = [];
-    await context.route('**/*', r => {
+    await context.route('**/*', async r => {
       const req = r.request(), u = new URL(req.url());
+      // The shared server fixture returns its synthetic checkout host. Translate only that
+      // response to the build's allowlisted host; external navigation remains blocked below.
+      if (u.origin === base && u.pathname === '/api/checkout' && req.method() === 'POST') {
+        const response = await r.fetch();
+        const payload = await response.json();
+        assert.equal(response.status(), 200, 'synthetic checkout preparation succeeds');
+        const checkout = new URL(payload.checkoutUrl);
+        assert.equal(checkout.hostname, 'iqon-test.myshopify.com');
+        checkout.hostname = identity.store;
+        return r.fulfill({response, json: {...payload, checkoutUrl: checkout.href}});
+      }
       if (u.origin === base && (req.method() === 'GET' || ['/api/cart', '/api/checkout'].includes(u.pathname))) {
         if (req.method() !== 'GET') writes.push(req.postDataJSON());
         return r.continue();
