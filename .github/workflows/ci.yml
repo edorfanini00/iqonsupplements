@@ -101,6 +101,11 @@ jobs:
       - name: SEO unit tests
         run: node --import tsx --test tests/seo/*.test.ts
 
+      # Review unit/template suites use synthetic in-memory fixtures. Database integration
+      # stays excluded until its dedicated fixture is explicitly provisioned.
+      - name: Review unit & template tests
+        run: node --import tsx --test tests/reviews/unit.test.ts tests/reviews/templates.test.ts
+
       # Runs customer-account unit & Postgres session tests, excluding races.test.ts due to a
       # pre-existing Node 22 failure on main (`AbortSignal.timeout(300)` uses an unref'd timer in
       # Node 22, causing the event loop to exit before the simulated hanging-endpoint abort fires;

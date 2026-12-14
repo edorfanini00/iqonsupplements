@@ -76,7 +76,7 @@ test("all product pages keep illustrative ratings out of published reviews", asy
     for (const component of [ProductReviewLink, CustomerReviews]) {
       const html = render(component, { productId: product.id, productName: product.name });
       if (component === ProductReviewLink) assert.equal(html, "");
-      else assert.match(html, /No customer ratings yet/);
+      else assert.match(html, /Confidence in the details\./);
       assert.doesNotMatch(html, /Sample rating|\d+\+ reviews|Verified purchase/);
     }
   }
