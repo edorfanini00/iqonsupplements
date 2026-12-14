@@ -24,7 +24,7 @@ test('focused collection journeys at phone402 and desktop1280', {timeout: 240000
   const server = spawn(process.execPath, [path.join(root, 'node_modules/next/dist/bin/next'), 'start', '-p', String(port), '-H', 'localhost'], {cwd: root, stdio: ['ignore', log, log], env: {
     PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'production', NEXT_TELEMETRY_DISABLED: '1', VERCEL_ENV: 'production',
     SHOPIFY_STORE_DOMAIN: identity.store, SHOPIFY_STOREFRONT_PRIVATE_TOKEN: 'fixture-only',
-    NODE_OPTIONS: `--import ${new URL('./mobile-product-purpose-hook.mjs', import.meta.url).href}`, S8939_BLOCK_LOG: path.join(scratch, 'blocked.log'),
+    NODE_OPTIONS: `--import ${new URL('./focused-buyer-paths-hook.mjs', import.meta.url).href}`, S8939_BLOCK_LOG: path.join(scratch, 'blocked.log'),
   }});
   t.after(async () => {if (server.exitCode === null) {server.kill('SIGTERM'); await once(server, 'exit');} fs.closeSync(log);});
   for (let i=0;;i++) {
@@ -57,6 +57,7 @@ test('focused collection journeys at phone402 and desktop1280', {timeout: 240000
         return geometry;
       };
       for (const category of ['supplements','skincare','all']) {
+        fs.appendFileSync(path.join(scratch,'journey.log'), `${width} ${category} start\n`);
         assert.equal((await page.goto(`${base}/collections/${category}`)).status(), 200);
         const guides = page.locator('.focused-guide');
         await guides.first().waitFor();
@@ -75,9 +76,13 @@ test('focused collection journeys at phone402 and desktop1280', {timeout: 240000
         const guideTop = await guides.first().boundingBox();
         assert.ok(guideTop.y >= 100 && guideTop.y < height, `heading visible below header ${guideTop.y}`);
         // Warm genuine served assets via scrolling; no screenshot substitutions.
-        for (let y=0, end=await page.evaluate(()=>document.documentElement.scrollHeight); y<end; y+=height) await page.evaluate(y=>scrollTo(0,y),y);
-        await page.locator('.focused-guide img').evaluateAll(async images => {for(const image of images) try {await image.decode();} catch {}});
-        assert.equal(await guides.locator('img').evaluateAll(images=>images.every(i=>i.complete && i.naturalWidth>0)), true);
+        for (const img of await guides.locator('img').all()) {
+          await img.scrollIntoViewIfNeeded();
+          await page.waitForFunction(img => img.complete && img.naturalWidth > 0, await img.elementHandle(), {timeout:15000});
+        }
+        const supplementImages = await page.locator('#buyer-paths-supplements .buyer-path-product img').evaluateAll(images=>images.map(img=>img.getAttribute('src')));
+        assert.ok(supplementImages.every(src=>src.startsWith('https://www.iqondaily.com/images/supplements/')), 'canonical published pack URLs');
+        fs.appendFileSync(path.join(scratch,'journey.log'), `${width} ${category} images loaded\n`);
         const geometry = await checkFit();
         await page.evaluate(()=>scrollTo(0,0));
         await page.screenshot({path:path.join(scratch,`${width}-${category}-full.png`),fullPage:true,scale:'css'});
@@ -86,8 +91,10 @@ test('focused collection journeys at phone402 and desktop1280', {timeout: 240000
           await section.evaluate(e=>scrollTo(0,e.getBoundingClientRect().top+scrollY-160));
           await page.screenshot({path:path.join(scratch,`${width}-${category}-${id}.png`),scale:'css'});
         }
+        fs.appendFileSync(path.join(scratch,'journey.log'), `${width} ${category} screenshots complete\n`);
         results.push({width,category,cards:await page.locator('.direct-catalog-grid .product-card').count(),destinations:targets,geometry});
       }
+      fs.appendFileSync(path.join(scratch,'journey.log'), `${width} navigation start\n`);
       // Pointer journey: collection -> collagen choice -> exact PDP -> reciprocal path.
       await page.goto(`${base}/collections/supplements`);
       await page.locator('.catalog-buyer-paths a').focus();
