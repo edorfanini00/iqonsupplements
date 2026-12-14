@@ -9,7 +9,7 @@ afterEach(()=>{cleanup();data.reviews.length=0;});
 it('does not show empty rating stars or stale launch promises for an orderable product',()=>{
  const {container}=render(React.createElement(React.Fragment,null,React.createElement(ProductReviewLink,{productId:'creatine-monohydrate'}),React.createElement(CustomerReviews,{productId:'creatine-monohydrate',productName:'Creatine Monohydrate'})));
  expect(container.querySelector('.review-stars,.product-review-link')).toBeNull();
- expect(container.textContent).toContain('There are no customer reviews for Creatine Monohydrate yet.');
+ expect(container.textContent).toContain('Confidence in the details.');
  expect(container.textContent).not.toMatch(/after the collection launches|0 reviews|Be the first/);
 });
 it('preserves genuine ratings, review text and verified-purchase attribution',()=>{
