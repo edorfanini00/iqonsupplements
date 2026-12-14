@@ -12,7 +12,7 @@ export const newSkincareProducts: Product[] = range.map(p => ({
   ...p, category: 'skincare', available: false, price: 0, pricePending: true,
   currency: 'USD', tone: 'silver', campaign: p.image,
   variants: [], requiresSellingPlan: false,
-  images: [{src:p.image, alt:`IQON ${p.name}, ${p.size} — AI-generated packaging visualization based on approved artwork`}],
+  images: [{src:p.image, alt:`IQON ${p.name} packaging, ${p.size}`}],
 }));
 export const newSkincareIds = new Set(range.map(p => p.id));
 export const newSkincareFor = (id:string) => range.find(p => p.id === id);
@@ -39,7 +39,7 @@ const historicalProducts: Product[] = historicalRange.map(p=>({
   tone:'silver', campaign:p.image, variants:[], requiresSellingPlan:false,
   descriptor:productContent[p.id]?.descriptor||p.descriptor,
   description:productContent[p.id]?.description||p.description,
-  images:[{src:p.image,alt:`IQON ${p.name}, ${p.size} — illustrative product image; not batch verification`}],
+  images:[{src:p.image,alt:`IQON ${p.name} packaging, ${p.size}`}],
 }));
 export const activeSkincareProducts: Product[] = activeSkincareIds.map(id=>
   [...newSkincareProducts,...historicalProducts].find(p=>p.id===id)!

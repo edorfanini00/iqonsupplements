@@ -18,7 +18,7 @@ export function SupplementIngredientExplorer({ingredients,visuals,facts}:{ingred
     <div className="skin-formula-art-panel" id={panelId} role="region" aria-label="Ingredient spotlight" aria-live="polite">
       <div className="skin-art-topline"><span>INGREDIENT SPOTLIGHT</span><span>0{selected+1} / 0{ingredients.length}</span></div>
       <div className="skin-art-stage"><IngredientArtwork visual={active}/></div>
-      <div className="skin-art-caption"><span>{active.kind==="molecule"?"MOLECULAR STRUCTURE":"FORMULA ILLUSTRATION / NOT TO SCALE"}</span><strong>{active.artLabel}</strong></div>
+      <div className="skin-art-caption"><span>{active.kind==="molecule"?"MOLECULAR STRUCTURE":"FORMULA OVERVIEW"}</span><strong>{active.artLabel}</strong></div>
       <div className="skin-art-detail"><h3>{ingredient.name}</h3>{ingredient.amount&&<span className="supp-ingredient-amount">{ingredient.amount}</span>}<p>{ingredient.detail}</p></div>
     </div>
     <div className="skin-formula-plus" aria-hidden="true"><span/><Plus size={26} strokeWidth={1}/><span/></div>

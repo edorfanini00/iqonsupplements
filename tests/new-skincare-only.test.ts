@@ -106,19 +106,22 @@ test('each new page has complete product-specific story, ingredients, routine, F
   for(const art of v.ingredients)if(art.kind==='molecule')assert(existsSync(`public/images/skincare-ingredients/${art.art}.svg`));
  }
 });
-test('accepted local packshots match pinned hashes and texture references stay byte-identical with explicit visible disclosure',()=>{
+test('accepted local packshots match pinned hashes and texture references stay byte-identical without unsolicited illustrative disclaimers',()=>{
  const packHashes=['fef97cc06ef8db86e90276cef24121f48157d5847f80416f18b2d83e4eaafd50','fb8bfa0a29124c2c2974e705ea98b6422070d4e5803adc2be7ddcb8ed6634d22','72dc9506a48141653ddd9ff53883626008751097f46c034e3ed5a650b88adbc1'];
  const textures=['/images/product-details/anti-aging-cleanser-with-peptides.webp','/images/pdp-materials-v6/hydra-c-ferulic-serum.webp','/images/pdp-materials-v6/copper-peptide-restore-cream.webp'];
  ids.forEach((id,i)=>{
   const p=newSkincareProducts.find(p=>p.id===id)!;
   assert.equal(p.image,`/images/skincare/new-products-only/${id}/packshot.webp`);
   assert.equal(newSkincareImage(id,'packshot'),p.image);
-  assert.match(p.images![0].alt,/AI-generated packaging visualization/);
+  assert.equal(p.images![0].alt,`IQON ${p.name} packaging, ${p.size}`);
+  assert.doesNotMatch(p.images![0].alt,/illustrat|AI-generated|CGI|not verification|not a supplier/i);
   assert.equal(createHash('sha256').update(readFileSync(`public${p.image}`)).digest('hex'),packHashes[i]);
   assert.equal(newSkincareImage(id,'texture'),textures[i]);
   assert.deepEqual(readFileSync(`public${textures[i]}`),original(`public${textures[i]}`));
-  assert.match(newSkincareStories[id].imageAlt,/Illustrative texture study, not the finished formula/);
-  assert.equal(newSkincareVisualContent[id].texture,'Illustrative texture study, not the finished formula');
+  assert.ok(newSkincareStories[id].imageAlt.length>15);
+  assert.doesNotMatch(newSkincareStories[id].imageAlt,/illustrat|not the finished formula/i);
+  assert.equal(newSkincareStories[id].photoCaption,'');
+  assert.equal(newSkincareVisualContent[id].texture,'');
   assert.equal(newSkincareVisualContent[id].photoLabel,'TEXTURE STUDY');
  });
  for(const p of products.filter(p=>!newSkincareIds.has(p.id)))for(const role of ['packshot','texture','editorial'] as const)assert.equal(newSkincareImage(p.id,role),undefined);
