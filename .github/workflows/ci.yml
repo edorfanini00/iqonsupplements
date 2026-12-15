@@ -16,7 +16,8 @@ concurrency:
 jobs:
   checks:
     name: Typecheck & Tests
-    runs-on: ubuntu-latest
+    # Owner-approved Linux CI runs on the installed Ubicloud runner pool.
+    runs-on: ubicloud-standard-2
     timeout-minutes: 10
 
     services:
