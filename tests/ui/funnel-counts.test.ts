@@ -187,3 +187,25 @@ it("a failing funnel request never breaks the page, the add or the checkout link
   expect(fireEvent.click(link)).toBe(true);
   expect(link.getAttribute("href")).toBe(CHECKOUT);
 });
+
+// Keep LAST: the consent freshness boundary is module state that only a new document clears, so
+// once invalidated here it stays invalidated for any later case in this file.
+// pagehide is used because jsdom's window event target is never `=== window`, so the (identical)
+// window-blur invalidation path cannot be dispatched under jsdom.
+it("consent loaded, then invalidated (pagehide: stale until a new document), sends nothing more", async () => {
+  consent({ status: "loaded", analytics: true });
+  cart = [line(nmn)];
+  const { container } = await view(gut); await settle();
+  expect(steps()).toEqual(["landing:gut-health", "product_view:gut-health"]);
+  // The native API still reports "loaded" with analytics granted; only the freshness barrier is stale.
+  act(() => { window.dispatchEvent(new Event("pagehide")); });
+  await settle();
+  await addToBag(container);
+  expect(cart.map(i => i.id).sort()).toEqual(["gut-health", "nmn"]);
+  const link = await checkoutLink();
+  expect(fireEvent.click(link)).toBe(true);
+  fireEvent.keyDown(link, { key: "Enter" }); fireEvent.click(link, { detail: 0 });
+  cleanup();
+  await view(nmn); await settle();
+  expect(steps()).toEqual(["landing:gut-health", "product_view:gut-health"]);
+});

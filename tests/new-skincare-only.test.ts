@@ -43,6 +43,11 @@ const strengthCopy=json('tests/fixtures/retinol-strength-copy.json') as Record<s
 // Exact owner-authorized Google Ads wording change (2 Dec 2026): GHK-Cu becomes "Copper tripeptide-1" / "copper peptide".
 const adPolicyCopy=json('tests/fixtures/ad-policy-copper-copy.json') as Record<string,[string,string][]>;
 for(const [file,pairs] of Object.entries(adPolicyCopy))strengthCopy[file]=[...(strengthCopy[file]||[]),...pairs];
+// Exact merged changes to protected files, each pinned to its PR so no other byte may change:
+// PR #55 (23cad4e, 12 Dec 2026) supplements hero framing; PR #57 (184d74b, 14 Dec 2026) review-request privacy/JSON-LD/script.
+const ritualHeroCss=json('tests/fixtures/ritual-hero-commerce-css.json').replacements as Record<string,[string,string][]>;
+const reviewRequestProtected=json('tests/fixtures/review-request-protected.json').replacements as Record<string,[string,string][]>;
+for(const [file,pairs] of [...Object.entries(ritualHeroCss),...Object.entries(reviewRequestProtected)]){assert(!strengthCopy[file],`${file}: merged-PR pins never combine with another copy layer`);strengthCopy[file]=pairs;}
 // Mobile purpose placement changes this comment only; every CSS rule remains frozen.
 strengthCopy['app/purchase-clarity.css']=[[
  'gallery → summary → purchase controls → product\n   notes → details',
@@ -67,6 +72,8 @@ test('three additions join the approved eight; legacy records and unrelated copy
  for(const id of ['anti-aging-cleanser-with-peptides','hydrating-tonic'])assert(!products.find(p=>p.id===id));
 });
 test('protected files remain byte-identical except exact hash-pinned approved invoice content/catalog/commerce corrections',()=>{
+ assert.deepEqual(Object.keys(ritualHeroCss),['app/commerce.css']);
+ assert.deepEqual(Object.keys(reviewRequestProtected).sort(),['lib/meta-pixel.ts','lib/seo.ts','next.config.ts','package.json']);
  const files=execFileSync('git',['ls-tree','-r','--name-only',BASE],{encoding:'utf8'}).trim().split('\n');
  const exact=files.filter(p=>p.startsWith('public/')||p.endsWith('.css')||p.startsWith('app/api/')||p.startsWith('app/account/')||p.startsWith('app/checkout/')||p.startsWith('lib/affiliates/')||p.startsWith('lib/accounting/')||/lib\/(catalog|skincare-range|product-copy|skincare-stories|skincare-visual-content|product-art|product-presentation|product-gallery-content|product-visuals|approved-prices|merchandise|commerce-policy|legacy-redirects|shopify|seo|google-attribution|meta-pixel)/.test(p)||['app/layout.tsx','app/collections/[slug]/page.tsx','next.config.ts','package.json','package-lock.json'].includes(p));
  const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');
@@ -75,14 +82,19 @@ test('protected files remain byte-identical except exact hash-pinned approved in
  assert.deepEqual(Object.keys(exceptions.files).sort(),["lib/catalog.ts", "lib/commerce-policy.ts", "lib/google-attribution.ts", "lib/product-copy.json", "lib/seo.ts", "lib/shopify.server.ts", "lib/shopify.ts", "lib/skincare-range.json", "lib/skincare-visual-content.ts"]);
  assert.equal(exceptions.regressionTest,'tests/reserved-skincare-commerce.test.mjs');
  assert(existsSync(exceptions.regressionTest));
+ // Check every protected file and report all mismatches together, so one failure can never hide a later file.
+ const failures:string[]=[];
  for(const file of exact){
+  try{
    const exception=exceptions.files[file];
    if(exception){
      assert.equal(hash(original(file)),exception.baselineSha256,`${file}: original input`);
      assert.equal(hash(strengthCopy[file]||retinolPathCopy[file]||funnelCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),exception.candidateSha256,`${file}: exact necessary correction, not a blanket exemption`);
      assert(exception.reason.length>30);
    }else assert.equal(hash(strengthCopy[file]||retinolPathCopy[file]||funnelCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),hash(original(file)),file);
+  }catch(error){failures.push(error instanceof Error?error.message.split('\n')[0]:String(error))}
  }
+ assert.deepEqual(failures,[],`${failures.length} protected file(s) changed outside an exact authorized pin`);
  console.log(`Verified ${exact.length-Object.keys(exceptions.files).length} protected pre-existing files byte-identical and ${Object.keys(exceptions.files).length} exact hash-pinned corrections`);
 });
 test('the shell changes only exact new preview route classification, never existing navigation or cart/privacy logic',()=>{
