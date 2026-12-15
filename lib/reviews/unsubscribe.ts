@@ -1,3 +1,4 @@
+import { privateMethodNotAllowed } from "./private-response";
 import { isDatabaseConfigured } from "../db/database";
 import { readLimitedBody } from "../orders/webhooks/handler";
 import { prisma } from "../db/prisma";
@@ -54,6 +55,7 @@ export async function handleUnsubscribePost(
   request: Request,
   deps: UnsubscribeHandlerDeps = {},
 ): Promise<Response> {
+  if (request.method !== "POST") return privateMethodNotAllowed();
   const env = deps.env ?? process.env;
   const store =
     deps.reviewStore !== undefined

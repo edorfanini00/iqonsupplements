@@ -697,3 +697,14 @@ test("REGRESSION r3b NB2: body read deadline is 1s and the route measures the bu
   assert.ok(arrival >= 0 && read > arrival, "startedAt must be taken before the body is read");
   assert.match(route, /handleShopifyOrderWebhook\([\s\S]*\bstartedAt,?[\s\S]*\}\)/, "route must pass startedAt to the handler");
 });
+
+test("sender privacy: thrown and unknown names use fixed codes without changing classification", async () => {
+  const marker="SYNTHETIC_PROVIDER_MARKER";
+  for(const name of [marker, "x".repeat(170)+marker]) {
+    assert.deepEqual(classifyResendError({name,message:marker}),{ok:false,retryable:true,uncertain:true,error:"resend_unknown_error"});
+    assert.equal(classifyResendError({name:"validation_error",message:`From address ${marker} domain is not verified`}).retryable,true);
+  }
+  const client={emails:{send:async()=>{throw Object.assign(new Error(marker),{name:marker,stack:marker,cause:{url:marker}});}}};
+  const sender=resendSender({SUPPLEMENTS_RESEND_API_KEY:"synthetic-key"},client as never)!;
+  assert.deepEqual(await sender.send({to:"recipient@customer.test",subject:"Synthetic",html:"test",text:"test",idempotencyKey:"synthetic",tag:"test"},100),{ok:false,retryable:true,uncertain:true,error:"resend_exception"});
+});

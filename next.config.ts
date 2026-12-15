@@ -1,3 +1,4 @@
+import { PRIVATE_HEADERS } from "./lib/reviews/private-response";
 import type { NextConfig } from "next";
 import { CANONICAL_HOST, PRIVATE_PATHS } from "./lib/seo";
 import { LEGACY_PRODUCT_REDIRECTS } from "./lib/legacy-redirects";
@@ -18,6 +19,7 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
+      ...["/api/reviews/submit", "/api/reviews/unsubscribe"].map(source => ({source, headers: Object.entries(PRIVATE_HEADERS).map(([key,value]) => ({key,value}))})),
       // Legacy domains and Vercel aliases serve the same pages without redirects; keep them out of the index.
       {source: "/:path*", missing: [{type: "host", value: CANONICAL_HOST.replace(/\./g, "\\.")}], headers: noindex("noindex")},
       ...PRIVATE_PATHS.flatMap(path => {

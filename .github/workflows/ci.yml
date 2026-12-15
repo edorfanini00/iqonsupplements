@@ -16,7 +16,8 @@ concurrency:
 jobs:
   checks:
     name: Typecheck & Tests
-    runs-on: ubuntu-latest
+    # Owner-approved Linux CI runs on the installed Ubicloud runner pool.
+    runs-on: ubicloud-standard-2
     timeout-minutes: 10
 
     services:
@@ -102,7 +103,7 @@ jobs:
       # Review unit/template suites use synthetic in-memory fixtures. Database integration
       # stays excluded until its dedicated fixture is explicitly provisioned.
       - name: Review unit & template tests
-        run: node --import tsx --test tests/reviews/unit.test.ts tests/reviews/templates.test.ts
+        run: node --import tsx --test tests/reviews/unit.test.ts tests/reviews/templates.test.ts tests/reviews/privacy.test.ts
 
       - name: Lifecycle consent, delivery and Postgres concurrency tests
         env:
@@ -122,3 +123,41 @@ jobs:
               | grep -v '^tests/customer-account/races\.test\.ts$'
           )
           node --import tsx --test --test-concurrency=1 "${account_tests[@]}"
+
+  private-review-browser:
+    name: Private review browser regression
+    runs-on: ubicloud-standard-2
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install pinned Chromium and Linux dependencies
+        run: npx --no-install playwright-core install --with-deps chromium
+
+      # This separate job has no database service or provider credentials. The frozen
+      # harness supplies synthetic stores, captured third-party scripts and OFF flags.
+      - name: Run private review browser regression
+        run: |
+          chrome_path=$(node --input-type=module -e 'import { chromium } from "playwright-core"; process.stdout.write(chromium.executablePath())')
+          env -i PATH="$PATH" HOME="$HOME" TMPDIR="$RUNNER_TEMP" \
+            CHROME_PATH="$chrome_path" E2E_SCREENSHOTS="$RUNNER_TEMP/private-review-browser" \
+            node --test tests/e2e/review-private-boundary.e2e.mjs
+
+      - name: Retain synthetic browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: private-review-browser
+          path: ${{ runner.temp }}/private-review-browser
+          if-no-files-found: warn
+          retention-days: 14

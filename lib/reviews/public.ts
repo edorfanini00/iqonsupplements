@@ -77,10 +77,10 @@ export async function getPublishedReviews(
     // Fallback outside Next incremental cache context (e.g. standalone node --test scripts)
     try {
       return await queryPublishedReviewsFromStore(prismaReviewDataStore(prisma), opts);
-    } catch (error) {
+    } catch {
       console.warn(
         "[reviews] failed to load published reviews; falling back to empty list",
-        error instanceof Error ? error.name : "unknown",
+        "published_reviews_lookup_failed",
       );
       return [];
     }
