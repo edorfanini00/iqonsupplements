@@ -428,6 +428,7 @@ test("PROVIDER: errors, tampered or mismatched carts and foreign checkout URLs n
     "price drift": {onCreate: c => { c.lines.nodes[0].cost.subtotalAmount = money(1); return c; }},
     "currency": {onCreate: c => { c.lines.nodes[0].cost.subtotalAmount.currencyCode = "CAD"; return c; }},
     "extra line": {onCreate: c => { c.lines.nodes.push({...clone(c.lines.nodes[0]), id: "x", merchandise: {...c.lines.nodes[0].merchandise, id: SUPPLEMENT_VARIANT, product: {handle: "creatine-monohydrate", title: "c", tags: ["iqon-supplements"]}}}); c.totalQuantity += 1; return c; }},
+    "extra line, stale total": {onCreate: c => { c.lines.nodes.push({...clone(c.lines.nodes[0]), id: "y", merchandise: {...c.lines.nodes[0].merchandise, id: SUPPLEMENT_VARIANT, product: {handle: "creatine-monohydrate", title: "c", tags: ["iqon-supplements"]}}}); return c; }},
     "quantity": {onCreate: c => { c.lines.nodes[0].quantity = 3; c.totalQuantity = 3; return c; }},
     "selling plan": {onCreate: c => { c.lines.nodes[0].sellingPlanAllocation = {sellingPlan: {id: "sp", name: "Monthly", options: []}}; return c; }},
     "paged lines": {onCreate: c => { c.lines.pageInfo.hasNextPage = true; return c; }},
