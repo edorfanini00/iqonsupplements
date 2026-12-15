@@ -99,6 +99,10 @@ jobs:
       - name: SEO unit tests
         run: node --import tsx --test tests/seo/*.test.ts
 
+      # Instagram/Facebook Shop checkout bridge and skincare feed, against a synthetic Storefront (no network).
+      - name: Meta Shop checkout bridge & feed tests
+        run: node --test tests/meta-commerce.test.mjs
+
       # Review unit/template suites use synthetic in-memory fixtures. Database integration
       # stays excluded until its dedicated fixture is explicitly provisioned.
       - name: Review unit & template tests
