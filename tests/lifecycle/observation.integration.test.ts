@@ -239,3 +239,62 @@ test("future observation: advancing only the usage cutoff excludes older observe
   const result = await lifecycle({ ...env, LIFECYCLE_USAGE_NOT_BEFORE: "2026-12-17T00:00:00.000Z" });
   assert.equal(result.status, 200); assert.equal(result.body.scanned, 0); assert.equal(sender.sent.length, 0);
 });
+
+// Fix round 1 (A1): an observed cancellation after the initial request must not be bypassed by the
+// legacy request-snapshot fallback; legitimate reminders for active fulfillments are unchanged.
+async function reminderSnapshotProductIds() {
+  const row = await db.transactionalEmail.findUnique({ where: { kind_dedupeKey: { kind: "review_reminder", dedupeKey: ORDER } } });
+  return (row?.snapshot as { productIds?: string[] } | null)?.productIds ?? null;
+}
+
+test("fix-r1 A1 (a): initial request, then a newer cancelled fulfillment -> zero review reminders", { skip }, async () => {
+  now = new Date("2026-12-16T05:00:00.000Z"); fulfill(); assert.equal((await hook("fulfillments/create")).status, 200);
+  now = new Date("2026-12-30T04:00:00.000Z"); assert.equal((await reviews()).status, 200);
+  assert.deepEqual(sender.sent.map(s => s.tag), ["review_request"]);
+  now = new Date("2026-12-31T05:00:00.000Z");
+  raw.updatedAt = now.toISOString(); raw.fulfillments![0].status = "CANCELLED"; raw.fulfillments![0].updatedAt = now.toISOString();
+  assert.equal((await hook("fulfillments/update")).status, 200);
+  assert.equal((await db.transactionalEmail.findFirstOrThrow({ where: { kind: "fulfillment_observation" } })).status, "observed_inactive");
+  // Order is still paid and uncancelled with quantity intact: only the fulfillment fact changed.
+  now = new Date("2027-01-10T05:00:00.000Z");
+  const result = await reviews(); assert.equal(result.status, 200);
+  assert.equal((result.body as { eligibleReminders: number }).eligibleReminders, 0);
+  assert.equal((result.body as { skippedByReason: Record<string, number> }).skippedByReason["reminder:no_eligible_products"], 1);
+  const reminder = await db.transactionalEmail.findUniqueOrThrow({ where: { kind_dedupeKey: { kind: "review_reminder", dedupeKey: ORDER } } });
+  assert.equal(reminder.status, "skipped"); assert.equal(reminder.lastError, "no_eligible_products");
+  now = new Date("2027-01-20T05:00:00.000Z"); await reviews();
+  assert.deepEqual(sender.sent.map(s => s.tag), ["review_request"]);
+  assert.equal(sender.attempts.filter(a => a.tag === "review_reminder").length, 0);
+});
+
+test("fix-r1 A1 (b): unchanged active observed fulfillment -> exactly one legitimate reminder", { skip }, async () => {
+  now = new Date("2026-12-16T05:00:00.000Z"); fulfill(); assert.equal((await hook("fulfillments/create")).status, 200);
+  now = new Date("2026-12-30T04:00:00.000Z"); await reviews();
+  now = new Date("2027-01-06T03:59:59.999Z"); await reviews(); assert.deepEqual(sender.sent.map(s => s.tag), ["review_request"]);
+  now = new Date("2027-01-10T05:00:00.000Z");
+  assert.equal(((await reviews()).body as { sentReminders: number }).sentReminders, 1);
+  now = new Date("2027-01-20T05:00:00.000Z"); await reviews();
+  assert.deepEqual(sender.sent.map(s => s.tag), ["review_request", "review_reminder"]);
+  assert.deepEqual(await reminderSnapshotProductIds(), ["nmn"]);
+});
+
+test("fix-r1 A1 (c): mixed shipments, one cancelled -> reminder only for the product still on an active fulfillment", { skip }, async () => {
+  raw.lineItems!.nodes!.push({ ...raw.lineItems!.nodes![0], id: "gid://shopify/LineItem/93002", title: "Creatine Monohydrate",
+    product: { id: "gid://shopify/Product/95002", handle: "creatine-monohydrate" } });
+  now = new Date("2026-12-16T05:00:00.000Z"); fulfill();
+  raw.fulfillments!.push({ ...raw.fulfillments![0], id: "gid://shopify/Fulfillment/92002",
+    fulfillmentLineItems: { pageInfo: { hasNextPage: false }, nodes: [{ quantity: 1, lineItem: { id: "gid://shopify/LineItem/93002" } }] } });
+  assert.equal((await hook("fulfillments/create")).status, 200);
+  assert.equal(await db.transactionalEmail.count({ where: { kind: "fulfillment_observation", status: "observed" } }), 2);
+  now = new Date("2026-12-30T04:00:00.000Z"); await reviews();
+  const request = await db.transactionalEmail.findUniqueOrThrow({ where: { kind_dedupeKey: { kind: "review_request", dedupeKey: ORDER } } });
+  assert.deepEqual([...(request.snapshot as { productIds: string[] }).productIds].sort(), ["creatine-monohydrate", "nmn"]);
+  now = new Date("2026-12-31T05:00:00.000Z");
+  raw.updatedAt = now.toISOString(); raw.fulfillments![1].status = "CANCELLED"; raw.fulfillments![1].updatedAt = now.toISOString();
+  assert.equal((await hook("fulfillments/update")).status, 200);
+  assert.equal(await db.transactionalEmail.count({ where: { kind: "fulfillment_observation", status: "observed_inactive" } }), 1);
+  now = new Date("2027-01-10T05:00:00.000Z");
+  assert.equal(((await reviews()).body as { sentReminders: number }).sentReminders, 1);
+  assert.deepEqual(sender.sent.map(s => s.tag), ["review_request", "review_reminder"]);
+  assert.deepEqual(await reminderSnapshotProductIds(), ["nmn"]);
+});

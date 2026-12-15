@@ -252,7 +252,8 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   for (const candidate of candidates) {
     // Extract emailHash for suppression pre-check.
     const orderEmail = normalizeCustomerEmail(
-      (candidate.orderConfirmation?.snapshot as { email?: string } | null)?.email ??
+      (candidate.orderObservation?.snapshot as { email?: string } | null)?.email ??
+        (candidate.orderConfirmation?.snapshot as { email?: string } | null)?.email ??
         ((candidate.shipments[0]?.snapshot as { shipment?: { email?: string } } | null)?.shipment?.email) ??
         candidate.backfillSeed?.email ??
         (candidate.reviewRequest?.snapshot as { email?: string } | null)?.email ??

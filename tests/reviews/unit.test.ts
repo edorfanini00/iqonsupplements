@@ -6,6 +6,7 @@ import { DAY_MS, hashEmailForSuppression } from "../../lib/reviews/config";
 import { runReviewBackfill } from "../../lib/reviews/backfill";
 import {
   computeRequiredDelayDays,
+  evaluateReviewReminderEligibility,
   evaluateReviewRequestEligibility,
 } from "../../lib/reviews/eligibility";
 import { runReviewRequestsJob, verifyCronAuthorization } from "../../lib/reviews/job";
@@ -25,6 +26,7 @@ import {
   groupLedgerCandidates,
   ordersHandledWithoutBackfill,
   isObjectiveRejectionReason,
+  type LedgerOrderCandidate,
   type RawLedgerEntry,
   type RecentReviewRequestRecord,
 } from "../../lib/reviews/store";
@@ -1764,3 +1766,256 @@ for (const kind of ["review_request", "review_reminder"] as const) {
     assert.equal(f.row().status, "skipped");
   });
 }
+
+// ---- Fix round 1 (A1/N1): observation facts are authoritative for reminder products ----
+
+const OBS_ORDER = "7100";
+const OBS_SHIPPED = Date.UTC(2026, 11, 16, 4, 0, 0);
+const OBS_REQUEST_SENT = OBS_SHIPPED + 14 * DAY_MS;
+const OBS_REMINDER_DUE = OBS_REQUEST_SENT + 7 * DAY_MS;
+
+function obsLine(id: string, title: string) {
+  return { ...creatineLine(id), title };
+}
+
+/** A fulfillment_observation fact row (status `observed` only for Shopify SUCCESS). */
+function observedShipment(fulfillmentId: string, shopifyStatus: "SUCCESS" | "CANCELLED", lines: ReturnType<typeof obsLine>[]) {
+  return {
+    status: shopifyStatus === "SUCCESS" ? ("observed" as const) : ("observed_inactive" as const),
+    snapshot: {
+      fulfillmentId,
+      shippedAt: new Date(OBS_SHIPPED).toISOString(),
+      updatedAt: new Date(OBS_SHIPPED).toISOString(),
+      status: shopifyStatus,
+      deliveredAt: null,
+      displayStatus: "IN_TRANSIT",
+      lineItems: lines,
+      source: "shopify-observation-v1",
+    },
+  };
+}
+
+function sentRequest(products: { productId: string; title: string }[], email = "observed@example.com") {
+  return {
+    status: "sent" as const,
+    lastError: null,
+    sentAt: new Date(OBS_REQUEST_SENT),
+    createdAt: new Date(OBS_REQUEST_SENT),
+    updatedAt: new Date(OBS_REQUEST_SENT),
+    sendUncertain: false,
+    snapshot: {
+      orderId: OBS_ORDER,
+      orderName: "#7100",
+      email,
+      emailHash: hashEmailForSuppression(email),
+      customerId: "gid-customer",
+      firstName: "Obs",
+      defaultDisplayName: "Obs",
+      productIds: products.map((p) => p.productId),
+      products: products.map((p) => ({ ...p, variantTitle: null, imageUrl: null })),
+    },
+  };
+}
+
+function observedOrderSnapshot(email = "observed@example.com") {
+  return { orderId: OBS_ORDER, orderName: "#7100", email, firstName: "Obs", test: false, customerId: "gid-customer", isRenewal: false, lineItems: [] };
+}
+
+function obsLive(lines: { lineId: string; title: string; currentQuantity?: number }[]): OrderLiveStatus {
+  return {
+    orderId: OBS_ORDER,
+    orderName: "#7100",
+    test: false,
+    cancelled: false,
+    financialStatus: "paid",
+    isRenewal: false,
+    lineItems: lines.map((l) => ({ lineId: l.lineId, productId: null, productHandle: null, title: l.title, currentQuantity: l.currentQuantity ?? 1 })),
+  } as OrderLiveStatus;
+}
+
+function reminderFor(candidate: LedgerOrderCandidate, live: OrderLiveStatus) {
+  return evaluateReviewReminderEligibility({
+    candidate,
+    now: new Date(OBS_REMINDER_DUE),
+    hasAnyReview: false,
+    isSuppressed: false,
+    liveStatus: live,
+    liveLookupPerformed: true,
+    requireLiveStatus: true,
+  });
+}
+
+const NMN = { productId: "nmn", title: "NMN" };
+const CREATINE = { productId: "creatine-monohydrate", title: "Creatine Monohydrate" };
+
+test("fix-r1 A1 (a): request sent, then the only observed fulfillment is cancelled -> no reminder from the request snapshot", () => {
+  const line = obsLine("71001", "NMN");
+  const live = obsLive([{ lineId: "71001", title: "NMN" }]); // still paid, uncancelled, quantity intact
+  const candidate: LedgerOrderCandidate = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    orderObservation: { snapshot: observedOrderSnapshot() },
+    observedShipments: [observedShipment("81001", "CANCELLED", [line])],
+    shipments: [],
+    backfillSeed: null,
+    reviewRequest: sentRequest([NMN]),
+    reviewReminder: null,
+  };
+  assert.deepEqual(reminderFor(candidate, live), { eligible: false, reason: "no_eligible_products", terminal: true });
+});
+
+test("fix-r1 A1 (b): unchanged active observed fulfillment still gets exactly its legitimate reminder", () => {
+  const line = obsLine("71001", "NMN");
+  const candidate: LedgerOrderCandidate = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    orderObservation: { snapshot: observedOrderSnapshot() },
+    observedShipments: [observedShipment("81001", "SUCCESS", [line])],
+    shipments: [],
+    backfillSeed: null,
+    reviewRequest: sentRequest([NMN]),
+    reviewReminder: null,
+  };
+  const decision = reminderFor(candidate, obsLive([{ lineId: "71001", title: "NMN" }]));
+  assert.equal(decision.eligible, true);
+  if (decision.eligible) assert.deepEqual(decision.products.map((p) => p.productId), ["nmn"]);
+});
+
+test("fix-r1 A1 (c): mixed shipments -> reminder only for the product on the still-active fulfillment", () => {
+  const nmn = obsLine("71001", "NMN");
+  const creatine = obsLine("71002", "Creatine Monohydrate");
+  const candidate: LedgerOrderCandidate = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    orderObservation: { snapshot: observedOrderSnapshot() },
+    observedShipments: [observedShipment("81001", "SUCCESS", [nmn]), observedShipment("81002", "CANCELLED", [creatine])],
+    shipments: [],
+    backfillSeed: null,
+    reviewRequest: sentRequest([NMN, CREATINE]),
+    reviewReminder: null,
+  };
+  const live = obsLive([{ lineId: "71001", title: "NMN" }, { lineId: "71002", title: "Creatine Monohydrate" }]);
+  const decision = reminderFor(candidate, live);
+  assert.equal(decision.eligible, true);
+  if (decision.eligible) assert.deepEqual(decision.products.map((p) => p.productId), ["nmn"]);
+  // If the active shipment's line is later refunded to zero, no product remains: still no snapshot rescue.
+  assert.deepEqual(
+    reminderFor(candidate, obsLive([{ lineId: "71001", title: "NMN", currentQuantity: 0 }, { lineId: "71002", title: "Creatine Monohydrate" }])),
+    { eligible: false, reason: "no_eligible_products", terminal: true },
+  );
+});
+
+test("fix-r1 A1 (d): legacy candidate without observation facts keeps the request-snapshot fallback", () => {
+  // Legacy shipping_confirmation row without line detail (older/backfilled ledger shape).
+  const candidate: LedgerOrderCandidate = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    shipments: [{
+      status: "sent",
+      lastError: null,
+      sentAt: new Date(OBS_SHIPPED),
+      createdAt: new Date(OBS_SHIPPED),
+      updatedAt: new Date(OBS_SHIPPED),
+      sendUncertain: false,
+      snapshot: { shipment: { fulfillmentId: "81001", orderId: OBS_ORDER, orderName: "#7100", email: "observed@example.com" } },
+    }],
+    backfillSeed: null,
+    reviewRequest: sentRequest([NMN]),
+    reviewReminder: null,
+  };
+  const decision = reminderFor(candidate, obsLive([{ lineId: "71001", title: "NMN" }]));
+  assert.equal(decision.eligible, true);
+  if (decision.eligible) {
+    assert.deepEqual(decision.products.map((p) => p.productId), ["nmn"]);
+    assert.equal(decision.email, "observed@example.com");
+  }
+});
+
+test("fix-r1 A1 item 4: an observed order whose fulfillments are all inactive is not rescued by a backfill seed or a superseded legacy row", () => {
+  const line = obsLine("71001", "Creatine Monohydrate");
+  const seed = {
+    orderId: OBS_ORDER,
+    orderName: "#7100",
+    email: "observed@example.com",
+    customerId: "gid-customer",
+    firstName: "Obs",
+    fullName: "Obs Erver",
+    test: false,
+    isRenewal: false,
+    firstShippedAt: new Date(OBS_SHIPPED).toISOString(),
+    lineItems: [line],
+  };
+  const legacyRow = {
+    status: "sent" as const,
+    lastError: null,
+    sentAt: new Date(OBS_SHIPPED),
+    createdAt: new Date(OBS_SHIPPED),
+    updatedAt: new Date(OBS_SHIPPED),
+    sendUncertain: false,
+    snapshot: { shipment: { fulfillmentId: "81001", orderId: OBS_ORDER, orderName: "#7100", email: "observed@example.com", lineItems: [line] } },
+  };
+  const base = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    orderObservation: { snapshot: observedOrderSnapshot() },
+    observedShipments: [observedShipment("81001", "CANCELLED", [line])],
+    shipments: [],
+    backfillSeed: null,
+    reviewRequest: null,
+    reviewReminder: null,
+  } satisfies LedgerOrderCandidate;
+  const live = obsLive([{ lineId: "71001", title: "Creatine Monohydrate" }]);
+  const request = (candidate: LedgerOrderCandidate) =>
+    evaluateReviewRequestEligibility({
+      candidate,
+      now: new Date(OBS_SHIPPED + 15 * DAY_MS),
+      recentRequests: [],
+      isSuppressed: false,
+      liveStatus: live,
+      liveLookupPerformed: true,
+      requireLiveStatus: true,
+    });
+  // Non-terminal: a later replacement fulfillment can still become a real shipment fact.
+  const expected = { eligible: false, reason: "unshipped", terminal: false };
+  assert.deepEqual(request({ ...base, backfillSeed: seed }), expected);
+  assert.deepEqual(request({ ...base, shipments: [legacyRow] }), expected);
+  // Controls: the same seed / legacy row still works where observation facts are absent.
+  assert.equal(request({ ...base, orderObservation: undefined, observedShipments: undefined, backfillSeed: seed }).eligible, true);
+  assert.equal(request({ ...base, orderObservation: undefined, observedShipments: undefined, shipments: [legacyRow] }).eligible, true);
+  // Reminder path: a superseded legacy row cannot restore the cancelled product either.
+  assert.deepEqual(
+    reminderFor({ ...base, shipments: [legacyRow], reviewRequest: sentRequest([CREATINE]) }, live),
+    { eligible: false, reason: "no_eligible_products", terminal: true },
+  );
+});
+
+test("fix-r1 N1 (e): an observed-only candidate with a suppressed address is not counted eligible in the preliminary pass", async () => {
+  const now = OBS_SHIPPED + 15 * DAY_MS;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  reviewStore.sendingEnabledAt = new Date(OBS_SHIPPED - DAY_MS);
+  const email = "suppressed-observed@example.com";
+  const entries: RawLedgerEntry[] = [
+    { kind: "order_observation", orderId: OBS_ORDER, status: "observed" as never, lastError: null, sentAt: null, createdAt: new Date(OBS_SHIPPED - DAY_MS), updatedAt: new Date(OBS_SHIPPED - DAY_MS), sendUncertain: false, snapshot: observedOrderSnapshot(email) },
+    { kind: "fulfillment_observation", orderId: OBS_ORDER, status: "observed" as never, lastError: null, sentAt: null, createdAt: new Date(OBS_SHIPPED), updatedAt: new Date(OBS_SHIPPED), sendUncertain: false, snapshot: observedShipment("81001", "SUCCESS", [obsLine("71001", "NMN")]).snapshot },
+  ];
+  reviewStore.listCandidateOrders = async () => groupLedgerCandidates([OBS_ORDER], entries);
+  const run = async () =>
+    (await runReviewRequestsJob({
+      env: { REVIEW_REQUESTS_ENABLED: "false" },
+      emailStore,
+      reviewStore,
+      sender: new FakeSender(),
+      imageLookup: null,
+      orderStatusLookup: async () => new Map([[OBS_ORDER, obsLive([{ lineId: "71001", title: "NMN" }])]]),
+      now: () => new Date(now),
+      log: () => {},
+    })).body as { eligibleRequests: number; skippedByReason: Record<string, number> };
+  // Control: unsuppressed, the observed-only order is counted eligible.
+  assert.equal((await run()).eligibleRequests, 1);
+  // Address-wide suppression (no order-level row) must apply in the preliminary pass.
+  await reviewStore.suppressReviewEmails({ orderId: "unrelated-order", emailHash: hashEmailForSuppression(email) });
+  const body = await run();
+  assert.equal(body.eligibleRequests, 0);
+  assert.equal(body.skippedByReason["request:unsubscribed"], 1);
+});
