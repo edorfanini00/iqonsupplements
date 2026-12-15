@@ -15,8 +15,18 @@ const ids=['enzyme-gel-cleanser','hyaluronic-serum','peptide-anti-wrinkle-day-cr
 const json=(file:string)=>JSON.parse(readFileSync(file,'utf8'));
 // T2 authorizes only these exact copy and recommendation changes; no historical pins are relaxed.
 const retinolPathCopy=json('tests/fixtures/retinol-path-preservation.json') as Record<string,[string,string][]>;
-const beforeRetinolPath=(file:string)=>{
+// Exact owner-authorized first-party funnel count hooks (15 Dec 2026), the latest change: reversed first.
+const funnelCopy=json('tests/fixtures/funnel-counts-preservation.json').replacements as Record<string,[string,string][]>;
+const beforeFunnelCounts=(file:string)=>{
  let text=readFileSync(file,'utf8');
+ for(const [before,after] of funnelCopy[file]||[]){
+  assert.equal(text.split(after).length-1,1,`${file}: exact authorized funnel count hook`);
+  text=text.replace(after,()=>before);
+ }
+ return text;
+};
+const beforeRetinolPath=(file:string)=>{
+ let text=beforeFunnelCounts(file);
  for(const [before,after] of retinolPathCopy[file]||[]){
   assert.equal(text.split(after).length-1,1,`${file}: exact authorized Retinol Rx change`);
   text=text.replace(after,()=>before);
@@ -24,6 +34,7 @@ const beforeRetinolPath=(file:string)=>{
  return text;
 };
 test('authorized Retinol Rx changes preserve every other byte of their protected files',()=>{
+ assert.deepEqual(Object.keys(funnelCopy).sort(),['app/layout.tsx','app/store-shell.tsx']);
  assert.deepEqual(Object.keys(retinolPathCopy).sort(),['app/store-shell.tsx','lib/product-copy.json','lib/skincare-stories.ts']);
  for(const file of Object.keys(retinolPathCopy))assert.equal(beforeRetinolPath(file),execFileSync('git',['show',`782a61f:${file}`],{encoding:'utf8'}),file);
 });
@@ -68,9 +79,9 @@ test('protected files remain byte-identical except exact hash-pinned approved in
    const exception=exceptions.files[file];
    if(exception){
      assert.equal(hash(original(file)),exception.baselineSha256,`${file}: original input`);
-     assert.equal(hash(strengthCopy[file]||retinolPathCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),exception.candidateSha256,`${file}: exact necessary correction, not a blanket exemption`);
+     assert.equal(hash(strengthCopy[file]||retinolPathCopy[file]||funnelCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),exception.candidateSha256,`${file}: exact necessary correction, not a blanket exemption`);
      assert(exception.reason.length>30);
-   }else assert.equal(hash(strengthCopy[file]||retinolPathCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),hash(original(file)),file);
+   }else assert.equal(hash(strengthCopy[file]||retinolPathCopy[file]||funnelCopy[file]?beforeStrengthDisclosure(file):readFileSync(file)),hash(original(file)),file);
  }
  console.log(`Verified ${exact.length-Object.keys(exceptions.files).length} protected pre-existing files byte-identical and ${Object.keys(exceptions.files).length} exact hash-pinned corrections`);
 });

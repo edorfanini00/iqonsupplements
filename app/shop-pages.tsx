@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { trackViewContent } from "@/lib/meta-pixel";
+import { trackFunnelProductView } from "@/lib/funnel-counts";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, ArrowUpRight, Check, ChevronRight, RotateCcw, Truck } from "lucide-react";
 import { ProductBundleOptions } from "./product-bundle-options";
@@ -33,7 +34,7 @@ import "./purchase-clarity.css";
 export { CollectionPage } from "./collection-page";
 
 export function ProductPage({product:p,designPreview=false,reviews}:{product:Product;designPreview?:boolean;reviews?:CustomerReview[]}){
- const {add,products:storeProducts,mode,busy,ready}=useStore();
+ const {add,products:storeProducts,mode,busy,ready,funnelCounts}=useStore();
  const products=p.category==="skincare"?withComingSoonSkincareCards(storeProducts):storeProducts;
  const legacy=isLegacySkincareHandle(p.id);
  const live=mode==="live";
@@ -60,6 +61,16 @@ export function ProductPage({product:p,designPreview=false,reviews}:{product:Pro
   for(const name of ["consentTrackingApiLoaded","visitorConsentCollected"])document.addEventListener(name,track);
   return ()=>{for(const name of ["consentTrackingApiLoaded","visitorConsentCollected"])document.removeEventListener(name,track);};
  },[live,variantId,comingSoon,p.name,price,currency]);
+ // First-party funnel: one product_view per page view (plus the tab's first landing),
+ // retried once native consent loads; nothing is sent without analytics consent.
+ useEffect(()=>{
+  if(!live||!funnelCounts)return;
+  let counted=false;
+  const track=()=>{if(!counted)counted=trackFunnelProductView(true,p.id);};
+  track();
+  for(const name of ["consentTrackingApiLoaded","visitorConsentCollected"])document.addEventListener(name,track);
+  return ()=>{for(const name of ["consentTrackingApiLoaded","visitorConsentCollected"])document.removeEventListener(name,track);};
+ },[live,funnelCounts,p.id]);
  const purchaseFirst=!comingSoon;
  const inlineCta=useRef<HTMLDivElement>(null);
  const [inlineCtaInView,setInlineCtaInView]=useState(true);

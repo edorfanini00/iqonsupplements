@@ -623,3 +623,14 @@ model LifecycleScan {
   afterId String @default("") @map("after_id")
   @@map("supplements_lifecycle_scan")
 }
+
+/// First-party daily funnel step totals (IQON Daily storefront). Aggregates only, no visitor data.
+/// Written through one parameterized atomic upsert; see lib/funnel-counts.server.ts.
+model FunnelDailyCount {
+  date   DateTime @db.Date
+  handle String
+  step   String
+  count  Int      @default(0)
+  @@id([date, handle, step], map: "supplements_funnel_daily_counts_pkey")
+  @@map("supplements_funnel_daily_counts")
+}

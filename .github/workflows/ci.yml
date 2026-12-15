@@ -111,6 +111,21 @@ jobs:
           if [ -z "$CHROME_PATH" ]; then npx playwright-core install chromium-headless-shell; fi
           CHROME_PATH="$CHROME_PATH" node --test tests/e2e/meta-checkout-consent.e2e.mjs
 
+      # First-party daily funnel counts: ingest/read unit tests, plus real-Postgres atomic upsert, stored-row shape,
+      # table constraints and reversible migration against the disposable database (already migrated above).
+      - name: Funnel count endpoint & Postgres tests
+        env:
+          FUNNEL_TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/iqon_test
+        run: node --import tsx --test --test-concurrency=1 tests/funnel/*.test.ts
+
+      # Trusted pointer and keyboard activation of the real checkout link: one handoff count, navigation unaffected.
+      # Local fixture only; every other host fails DNS.
+      - name: Funnel handoff (real browser)
+        run: |
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME_PATH" ]; then npx playwright-core install chromium-headless-shell; fi
+          CHROME_PATH="$CHROME_PATH" node --import tsx --test tests/e2e/funnel-handoff.e2e.mjs
+
       # Review unit/template suites use synthetic in-memory fixtures. Database integration
       # stays excluded until its dedicated fixture is explicitly provisioned.
       - name: Review unit & template tests
