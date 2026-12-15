@@ -36,6 +36,7 @@ import {
   verifyUnsubscribeToken,
 } from "../../lib/reviews/token";
 import { handleUnsubscribePost } from "../../lib/reviews/unsubscribe";
+import { confirmationFixture } from "./confirmation-store";
 import { FakeSender, MemoryStore } from "../orders/memory";
 
 const TOKEN_SECRET = "unit-test-review-token-secret-high-entropy-2026";
@@ -1590,19 +1591,21 @@ for (const failedWrite of [false, true]) {
   });
 }
 
-test("delivery uncertainty: conflict after ambiguous transport still confirms under existing policy", async () => {
+test("delivery uncertainty: conflict after ambiguous transport is not acceptance evidence", async () => {
   const f = await deliveryFixture();
   f.sender.script.push(deliveryTimeout, deliveryConflict);
   await runReviewRequestsJob(f.deps);
   f.advance(60 * 60_000);
-  await runReviewRequestsJob(f.deps);
-  assert.equal(f.row().status, "sent");
+  const result = await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().status, "failed");
   assert.equal(f.row().messageId, null);
+  assert.equal((result.body as { sentRequests: number }).sentRequests, 0);
+  assert.equal(f.sender.sent.length, 0);
 });
 
-test("delivery uncertainty: accepted replay conflict plus lost markSent preserves confirmation evidence", async () => {
+test("delivery uncertainty: positive replay response survives lost markSent", async () => {
   const f = await deliveryFixture();
-  f.sender.script.push(deliveryTimeout, deliveryConflict, deliveryConflict);
+  f.sender.script.push(deliveryTimeout, { ok: true, id: "accepted-replay", duplicate: true }, { ok: true, id: "accepted-replay", duplicate: true });
   await runReviewRequestsJob(f.deps);
   f.advance(60 * 60_000);
   f.emailStore.failMarkSent = 1;
@@ -1612,6 +1615,7 @@ test("delivery uncertainty: accepted replay conflict plus lost markSent preserve
   f.advance(60 * 60_000);
   await runReviewRequestsJob(f.deps);
   assert.equal(f.row().status, "sent");
+  assert.equal(f.row().messageId, "accepted-replay");
 });
 
 test("delivery uncertainty: a pre-send failure on conflict replay retains its classification", async () => {
@@ -1670,5 +1674,93 @@ for (const offset of [0, 1]) {
     await runReviewRequestsJob(f.deps);
     assert.equal(f.sender.attempts.length, offset === 0 ? 2 : 1);
     assert.equal(f.row().status, offset === 0 ? "sent" : "sent_unconfirmed");
+  });
+}
+
+// Exercise the actual Prisma-store implementation with a synthetic table (no DB/client).
+for (const kind of ["review_request", "review_reminder"] as const) {
+  for (const sequence of ["total-write-loss", "primary-write-loss", "after-commit-loss", "rejection-between", "timeout-before", "accepted-write-loss"] as const) {
+    test(`confirmation provenance: ${kind} ${sequence} cannot turn a conflict into acceptance`, async () => {
+      const f = await confirmationFixture(kind);
+      const markFailed = f.emailStore.markFailed;
+      const markSent = f.emailStore.markSent;
+      f.sender.script.push(sequence === "timeout-before" ? deliveryTimeout
+        : sequence === "accepted-write-loss" ? { ok: true, id: "real-acceptance" } : deliveryConflict);
+      let writes = 0;
+      if (sequence.includes("write-loss") || sequence === "after-commit-loss") {
+        f.emailStore.markFailed = async (...args) => {
+          writes++;
+          if (sequence === "after-commit-loss") await markFailed(...args);
+          if (sequence !== "primary-write-loss" || writes === 1) throw new Error("synthetic failure write lost");
+          await markFailed(...args);
+        };
+        if (sequence === "accepted-write-loss") f.emailStore.markSent = async () => { throw new Error("synthetic sent write lost"); };
+        await assert.rejects(f.run(), /synthetic/);
+        if (sequence === "total-write-loss" || sequence === "accepted-write-loss") {
+          await f.run();
+          assert.equal(f.sender.attempts.length, 1, "fresh sending claim stays busy");
+        }
+      } else await f.run();
+      f.emailStore.markFailed = markFailed;
+      f.emailStore.markSent = markSent;
+      f.advance(6 * 60_000);
+      if (sequence === "rejection-between") {
+        f.sender.script.push(deliveryRejected);
+        await f.run();
+        assert.equal(f.row().lastError, deliveryRejected.error);
+        assert.equal(f.row().sendUncertain, true);
+        f.advance(60_000);
+      }
+      f.sender.script.push(deliveryConflict);
+      const result = await f.run();
+      assert.equal(f.row().status, "failed");
+      assert.equal(f.row().sendUncertain, true);
+      assert.equal(f.row().resendMessageId, null);
+      assert.equal((result.body as { sentRequests: number; sentReminders: number })[kind === "review_request" ? "sentRequests" : "sentReminders"], 0);
+      assert.equal(f.sender.sent.length, sequence === "accepted-write-loss" ? 1 : 0);
+      assert.deepEqual(f.sender.attempts.at(-1), f.sender.attempts[0], "replay exact stored payload");
+      const attempts = f.sender.attempts.length;
+      f.advance(2 * DAY_MS);
+      await f.run();
+      assert.equal(f.row().status, "sent_unconfirmed");
+      assert.equal(f.sender.attempts.length, attempts, "no send beyond provider window");
+    });
+  }
+
+  for (const afterCommit of [false, true]) {
+    test(`confirmation provenance: ${kind} genuine acceptance retained, after-commit error=${afterCommit}`, async () => {
+      const f = await confirmationFixture(kind);
+      f.sender.script.push(deliveryConflict);
+      await f.run();
+      f.advance(60_000);
+      f.sender.script.push({ ok: true, id: "positive-provider-id", duplicate: true });
+      const markSent = f.emailStore.markSent;
+      if (afterCommit) f.emailStore.markSent = async (...args) => { await markSent(...args); throw new Error("synthetic committed response lost"); };
+      if (afterCommit) await assert.rejects(f.run(), /committed response lost/);
+      else await f.run();
+      assert.equal(f.row().status, "sent");
+      assert.equal(f.row().resendMessageId, "positive-provider-id");
+      assert.equal(f.row().lastError, null);
+      f.advance(2 * DAY_MS);
+      await f.run();
+      assert.equal(f.sender.attempts.length, 2);
+      assert.equal(f.row().status, "sent");
+    });
+  }
+
+  test(`confirmation provenance: ${kind} suppression after uncertain claim prevents provider call`, async () => {
+    const f = await confirmationFixture(kind);
+    f.sender.script.push(deliveryConflict);
+    await f.run();
+    const claim = f.emailStore.claim;
+    f.emailStore.claim = async input => {
+      const result = await claim(input);
+      await f.reviewStore.suppressReviewEmails({ orderId: f.orderId });
+      return result;
+    };
+    f.advance(60_000);
+    await f.run();
+    assert.equal(f.sender.attempts.length, 1);
+    assert.equal(f.row().status, "skipped");
   });
 }

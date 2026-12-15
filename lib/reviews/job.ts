@@ -562,9 +562,12 @@ async function dispatchReviewEmail(input: {
     if (!outcome.ok) outcome = { ...outcome, error: safeSenderError(outcome.error) };
 
     if (!outcome.ok && outcome.idempotentConflict) {
-      const accepted = claim.sendUncertain && claim.previousError !== IDEMPOTENT_CONFLICT;
-      log({ event: "resend_idempotent_conflict", kind, orderId, treatedAs: accepted ? "sent" : "uncertain" });
-      if (accepted) outcome = { ok: true, id: null, duplicate: true };
+      // A conflict is not a positive provider acceptance response. Prior uncertainty
+      // and lastError cannot prove acceptance: outcome writes may have been lost,
+      // or a later rejection may have replaced the original conflict marker.
+      // Retain the bounded replay/expiry path; only an actual ok response marks sent
+      // (provider acceptance, not proof of delivery to the recipient).
+      log({ event: "resend_idempotent_conflict", kind, orderId, treatedAs: "uncertain" });
     }
 
     // Accepted and ambiguous outcomes must stay protected if any ledger write fails.
