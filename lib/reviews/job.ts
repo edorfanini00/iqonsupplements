@@ -1,3 +1,4 @@
+import { observationCutoff } from "../orders/webhooks/observation";
 import { timingSafeEqual } from "node:crypto";
 import { reviewTelemetry, safeSenderError } from "./telemetry";
 import { resolveLineItemImages, type StorefrontImageLookup } from "../orders/emails/images";
@@ -167,6 +168,10 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
     }
   }
 
+  const futureCutoff = deps.env.SUPPLEMENTS_ORDER_WEBHOOK_MODE === "observe" ? observationCutoff(deps.env) : null;
+  if (deps.env.SUPPLEMENTS_ORDER_WEBHOOK_MODE === "observe" && (!futureCutoff || futureCutoff > currentNow)) {
+    return { status: 503, body: { ok: false, error: "Review job is not configured", reason: "missing_observation_cutoff" } };
+  }
   const candidateCutoff = new Date(currentNow.getTime() - maxAgeDays * DAY_MS);
   const renewalCutoff = new Date(currentNow.getTime() - schedule.renewalCooldownDays * DAY_MS);
 
@@ -181,7 +186,7 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   const backlogCutoff = reviewBacklogCutoff(firstLiveRunAt, deps.env);
 
   const [unorderedCandidates, initialRecentRequests] = await Promise.all([
-    deps.reviewStore.listCandidateOrders(candidateCutoff),
+    deps.reviewStore.listCandidateOrders(candidateCutoff, futureCutoff ?? undefined),
     deps.reviewStore.listRecentReviewRequests(renewalCutoff),
   ]);
 

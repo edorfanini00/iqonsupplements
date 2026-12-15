@@ -1,3 +1,4 @@
+import type { ObservedShipment } from "../orders/webhooks/observation";
 import { findProduct, type Category, type Product } from "../catalog";
 import { catalogHandleForTitle } from "../orders/emails/images";
 import type { EmailLineItem, OrderSnapshot, ShipmentDetails } from "../orders/emails/types";
@@ -165,7 +166,7 @@ function extractOrderFacts(
   shippedLines: EmailLineItem[];
   allOrderLines: EmailLineItem[];
 } {
-  const orderSnap = (candidate.orderConfirmation?.snapshot ?? null) as Partial<OrderSnapshot> | null;
+  const orderSnap = (candidate.orderObservation?.snapshot ?? candidate.orderConfirmation?.snapshot ?? null) as (Partial<OrderSnapshot> & { customerId?: string | null; isRenewal?: boolean }) | null;
   const backfill = candidate.backfillSeed;
 
   const validShipments = candidate.shipments.filter(
@@ -195,6 +196,15 @@ function extractOrderFacts(
         for (const item of detail.lineItems) shippedLines.push(item);
       }
     }
+  }
+
+  for (const row of candidate.observedShipments ?? []) {
+    const fact = row.snapshot as ObservedShipment | null;
+    if (row.status !== "observed" || fact?.status !== "SUCCESS" || !Array.isArray(fact.lineItems)) continue;
+    const ms = Date.parse(fact.shippedAt);
+    if (!Number.isFinite(ms)) continue;
+    if (!firstShippedAt || ms < firstShippedAt.getTime()) firstShippedAt = new Date(ms);
+    shippedLines.push(...fact.lineItems);
   }
 
   if (!firstShippedAt && backfill?.firstShippedAt) {
@@ -229,11 +239,11 @@ function extractOrderFacts(
   return {
     orderName,
     email,
-    customerId: backfill?.customerId ?? null,
+    customerId: orderSnap?.customerId ?? backfill?.customerId ?? null,
     firstName,
     fullName,
     test: Boolean(orderSnap?.test || backfill?.test || liveStatus?.test),
-    isRenewal: Boolean(isLedgerRenewal || backfill?.isRenewal || liveStatus?.isRenewal),
+    isRenewal: Boolean(orderSnap?.isRenewal || isLedgerRenewal || backfill?.isRenewal || liveStatus?.isRenewal),
     firstShippedAt,
     shippedLines,
     allOrderLines,
@@ -275,7 +285,7 @@ function resolveDistinctShippedProducts(
     if (liveQtyByLineId.has(line.id) && (liveQtyByLineId.get(line.id) ?? 0) <= 0) {
       continue;
     }
-    const product = resolveCatalogProductForLine(line, handleByLineId.get(line.id));
+    const product = resolveCatalogProductForLine(line, handleByLineId.get(line.id) ?? (line as EmailLineItem & { productHandle?: string }).productHandle);
     if (!product) continue;
     allCategories.add(product.category);
     if (!distinct.has(product.id)) {
@@ -554,6 +564,12 @@ export function candidateFirstShippedAtMs(candidate: LedgerOrderCandidate): numb
     if (s.status !== "sent" && s.status !== "sent_unconfirmed") continue;
     const ts = (s.sentAt ?? s.createdAt).getTime();
     if (ts < first) first = ts;
+  }
+  for (const row of candidate.observedShipments ?? []) {
+    const fact = row.snapshot as ObservedShipment | null;
+    if (row.status !== "observed" || fact?.status !== "SUCCESS") continue;
+    const ms = Date.parse(fact.shippedAt);
+    if (Number.isFinite(ms)) first = Math.min(first, ms);
   }
   if (first === Number.POSITIVE_INFINITY && candidate.backfillSeed?.firstShippedAt) {
     const parsed = Date.parse(candidate.backfillSeed.firstShippedAt);

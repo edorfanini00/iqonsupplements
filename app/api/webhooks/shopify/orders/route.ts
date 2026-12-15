@@ -9,6 +9,7 @@ import { brandConfig } from "@/lib/orders/emails/format";
 import { storefrontImageLookup } from "@/lib/orders/emails/images";
 import { adminOrderLookup } from "@/lib/orders/webhooks/admin-order";
 import { handleShopifyOrderWebhook, readLimitedBody } from "@/lib/orders/webhooks/handler";
+import { prismaObservationStore, shopifyObservationLookup } from "@/lib/orders/webhooks/observation";
 import { resendSender } from "@/lib/orders/webhooks/sender";
 import { prismaTransactionalEmailStore } from "@/lib/orders/webhooks/store";
 
@@ -26,7 +27,9 @@ export async function POST(request: Request) {
   const result = await handleShopifyOrderWebhook(read.body, request.headers, {
     env,
     store: env.SUPPLEMENTS_DATABASE_URL?.trim() ? prismaTransactionalEmailStore(prisma) : null,
-    sender: resendSender(env),
+    observationStore: env.SUPPLEMENTS_DATABASE_URL?.trim() ? prismaObservationStore(prisma) : null,
+    observationLookup: shopifyObservationLookup(),
+    sender: env.SUPPLEMENTS_ORDER_WEBHOOK_MODE === "observe" ? null : resendSender(env),
     imageLookup: storefrontImageLookup(env),
     adminOrderLookup: adminOrderLookup(),
     brand: brandConfig(env),
