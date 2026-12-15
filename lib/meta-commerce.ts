@@ -145,6 +145,22 @@ export const SKIN_CARE_CATEGORY = "Health & Beauty > Personal Care > Cosmetics >
 
 export class MetaFeedUnavailable extends Error {}
 
+/** Meta's catalog accepts only JPEG or PNG `image_link`s (at least 500x500, under 8 MB). The storefront keeps its
+ * approved WebP packshots; Meta gets same-imagery JPEG derivatives of exactly those files (same 1600x2000 pixels, no
+ * crop or edit). A derivative is used only while the storefront still shows its source, so a changed packshot fails
+ * the feed closed instead of publishing stale imagery. */
+export const META_FEED_IMAGES: Readonly<Record<string, { source: string; feed: string }>> = {
+  "enzyme-gel-cleanser": { source: "/images/skincare/new-products-only/enzyme-gel-cleanser/packshot.webp", feed: "/images/meta-skincare/enzyme-gel-cleanser.jpg" },
+  "exfoliating-pads": { source: "/images/skincare/products/exfoliating-pads.webp", feed: "/images/meta-skincare/exfoliating-pads.jpg" },
+  "hyaluronic-serum": { source: "/images/skincare/new-products-only/hyaluronic-serum/packshot.webp", feed: "/images/meta-skincare/hyaluronic-serum.jpg" },
+  "retinol-rx": { source: "/images/skincare/products/retinol-rx.webp", feed: "/images/meta-skincare/retinol-rx.jpg" },
+  "hydra-c-ferulic-serum": { source: "/images/skincare/products/hydra-c-ferulic-serum.webp", feed: "/images/meta-skincare/hydra-c-ferulic-serum.jpg" },
+  "peptide-anti-wrinkle-day-cream": { source: "/images/skincare/new-products-only/peptide-anti-wrinkle-day-cream/packshot.webp", feed: "/images/meta-skincare/peptide-anti-wrinkle-day-cream.jpg" },
+  "copper-peptide-restore-cream": { source: "/images/skincare/products/copper-peptide-restore-cream.webp", feed: "/images/meta-skincare/copper-peptide-restore-cream.jpg" },
+  "firming-peptide-eye-gel": { source: "/images/skincare/products/firming-peptide-eye-gel.webp", feed: "/images/meta-skincare/firming-peptide-eye-gel.jpg" },
+};
+const META_IMAGE = /^\/images\/meta-skincare\/[a-z0-9-]+\.(jpe?g|png)$/;
+
 /** Rows for every currently qualified product, in the committed identity order. Fails closed (throws) on an
  * unconfirmed qualification, an empty result, or any missing approved field: never a synthetic or empty catalog. */
 export function metaFeedRows(catalog: readonly MetaCatalogEntry[], q: SkincareQualification): MetaFeedRow[] {
@@ -153,12 +169,13 @@ export function metaFeedRows(catalog: readonly MetaCatalogEntry[], q: SkincareQu
     const qualified = q.qualified.get(entry.handle);
     if (!qualified || qualified.variantId !== entry.variantId || qualified.currency !== "USD" || Math.round(qualified.price * 100) !== entry.priceCents) return [];
     const product = launchedSkincareProduct(qualified);
-    if (!product || product.id !== entry.handle || !product.name?.trim() || !product.description?.trim() || !/^\/images\/[a-z0-9/_.-]+\.(webp|jpe?g|png)$/.test(product.image))
+    const image = Object.hasOwn(META_FEED_IMAGES, entry.handle) ? META_FEED_IMAGES[entry.handle] : undefined;
+    if (!product || product.id !== entry.handle || !product.name?.trim() || !product.description?.trim() || !image || product.image !== image.source || !META_IMAGE.test(image.feed))
       throw new MetaFeedUnavailable("Approved product content is incomplete.");
     return [{
       id: entry.contentId, title: product.name, description: product.description, availability: "in stock", condition: "new",
       price: `${(entry.priceCents / 100).toFixed(2)} USD`, link: `${META_CATALOG_ORIGIN}/products/${entry.handle}`,
-      image_link: `${META_CATALOG_ORIGIN}${product.image}`, brand: "IQON", google_product_category: SKIN_CARE_CATEGORY,
+      image_link: `${META_CATALOG_ORIGIN}${image.feed}`, brand: "IQON", google_product_category: SKIN_CARE_CATEGORY,
     }];
   });
   if (!rows.length) throw new MetaFeedUnavailable("No skincare product is available to order.");

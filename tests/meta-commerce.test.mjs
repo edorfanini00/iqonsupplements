@@ -224,12 +224,68 @@ test("FEED: CSV of every qualified skincare product: exact ids, approved content
     const handle = ACTIVE[i], approved = activeSkincareProducts.find(p => p.id === handle);
     const r = Object.fromEntries(rows[0].map((k, j) => [k, row[j]]));
     assert.deepEqual(r, {id: cid(i), title: approved.name, description: approved.description.replace(/\s+/g, " ").trim(), availability: "in stock", condition: "new",
-      price: `${PRICES[handle]} USD`, link: `https://www.iqondaily.com/products/${handle}`, image_link: `https://www.iqondaily.com${approved.image}`,
+      price: `${PRICES[handle]} USD`, link: `https://www.iqondaily.com/products/${handle}`, image_link: `https://www.iqondaily.com/images/meta-skincare/${handle}.jpg`,
       brand: "IQON", google_product_category: "Health & Beauty > Personal Care > Cosmetics > Skin Care"});
-    assert.ok(fs.existsSync(`public${approved.image}`), approved.image);
+    assert.equal(meta.META_FEED_IMAGES[handle].source, approved.image, "derived from the packshot the storefront shows");
   }
   assert.deepEqual(state.ops, ["IQONSkincareQualification"], "one read; no catalog, cart or write operation");
   assert.deepEqual(state.writes, []);
+});
+
+// Meta catalog image_link: "JPEG or PNG images that are at least 500 x 500 pixels and less than 8 MB".
+const jpegInfo = bytes => {
+  assert.deepEqual([...bytes.subarray(0, 3)], [0xff, 0xd8, 0xff], "JPEG signature");
+  let exifOrientation = false;
+  for (let at = 2; at + 4 <= bytes.length;) {
+    assert.equal(bytes[at], 0xff, "JPEG marker");
+    const marker = bytes[at + 1], length = bytes.readUInt16BE(at + 2);
+    if (marker === 0xe1 && bytes.subarray(at + 4, at + 10).toString("latin1") === "Exif\0\0") exifOrientation = true;
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker))
+      return {height: bytes.readUInt16BE(at + 5), width: bytes.readUInt16BE(at + 7), components: bytes[at + 9], exifOrientation};
+    at += 2 + length;
+  }
+  assert.fail("no JPEG frame header");
+};
+const webpSize = bytes => {
+  assert.equal(bytes.subarray(0, 4).toString("latin1") + bytes.subarray(8, 12).toString("latin1"), "RIFFWEBP");
+  const chunk = bytes.subarray(12, 16).toString("latin1");
+  if (chunk === "VP8 ") return {width: bytes.readUInt16LE(26) & 0x3fff, height: bytes.readUInt16LE(28) & 0x3fff};
+  if (chunk === "VP8X") return {width: 1 + bytes.readUIntLE(24, 3), height: 1 + bytes.readUIntLE(27, 3)};
+  if (chunk === "VP8L") { const b = bytes.readUInt32LE(21); return {width: 1 + (b & 0x3fff), height: 1 + ((b >> 14) & 0x3fff)}; }
+  assert.fail(`unknown WebP chunk ${chunk}`);
+};
+
+test("FEED IMAGES: all 8 image_links are Meta-compatible JPEG derivatives of the exact approved packshots, uncropped", () => {
+  assert.deepEqual(Object.keys(meta.META_FEED_IMAGES).sort(), [...ACTIVE].sort());
+  const feedPaths = new Set();
+  for (const handle of ACTIVE) {
+    const approved = activeSkincareProducts.find(p => p.id === handle), {source, feed} = meta.META_FEED_IMAGES[handle];
+    assert.equal(source, approved.image, `${handle}: derivative of the storefront's own packshot`);
+    assert.match(feed, /^\/images\/meta-skincare\/[a-z0-9-]+\.jpg$/);
+    feedPaths.add(feed);
+    const jpeg = fs.readFileSync(`public${feed}`), original = fs.readFileSync(`public${source}`);
+    const info = jpegInfo(jpeg), size = webpSize(original);
+    assert.ok(jpeg.length < 8 * 1024 * 1024 && jpeg.length > 20_000, `${handle}: ${jpeg.length} bytes`);
+    assert.deepEqual({width: info.width, height: info.height}, size, `${handle}: same pixel size as the source (no crop or resize)`);
+    assert.deepEqual(size, {width: 1600, height: 2000});
+    assert.ok(info.width >= 500 && info.height >= 500);
+    assert.equal(info.components, 3, "colour JPEG");
+    assert.equal(info.exifOrientation, false, "no EXIF block that could rotate the packshot");
+  }
+  assert.equal(feedPaths.size, 8);
+});
+
+test("FEED IMAGES: a WebP, foreign or stale image never reaches the feed; it fails closed", async t => {
+  const original = {...meta.META_FEED_IMAGES["retinol-rx"]};
+  t.after(() => Object.assign(meta.META_FEED_IMAGES["retinol-rx"], original));
+  for (const changed of [{feed: original.source}, {feed: "/images/meta-skincare/retinol-rx.gif"}, {feed: "/images/skincare/products/retinol-rx.jpg"},
+    {source: "/images/skincare/products/retinol-rx-v2.webp"}]) {
+    Object.assign(meta.META_FEED_IMAGES["retinol-rx"], original, changed);
+    storefront(t);
+    const response = await server.metaFeedResponse();
+    assert.equal(response.status, 503, JSON.stringify(changed));
+    assert.doesNotMatch(await response.text(), /webp|iqondaily/);
+  }
 });
 
 test("FEED: never lists supplements, legacy formulas, drafts, sold-out or price-drifted products", async t => {
