@@ -12,9 +12,10 @@ import {
  * Signed URL tokens for `/review/<token>` and `/review/unsubscribe/<token>`.
  *
  * Security & privacy properties:
- * - Zero PII in the payload: no email, no email hash, no customer name.
- *   Only opaque numeric `oid` (Shopify order id), catalog product handles `prd`,
+ * - Signed payloads are readable, not encrypted. They omit email/name but contain
+ *   linkable numeric `oid` (Shopify order id), catalog product handles `prd`,
  *   purpose discriminator `p` ("review" vs "unsub"), and Unix epoch `iat`/`exp`.
+ * - The entire token is sensitive bearer authority; URLs may be retained by the platform.
  * - Signed with HMAC-SHA256 using server-only `REVIEW_TOKEN_SECRET`.
  * - Fails closed when the secret is missing or shorter than MIN_TOKEN_SECRET_LENGTH.
  * - Constant-time signature verification on fixed 32-byte digests.

@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { maskEmail } from "../orders/emails/format";
+import { reviewTelemetry, safeSenderError } from "./telemetry";
 import { resolveLineItemImages, type StorefrontImageLookup } from "../orders/emails/images";
 import type { EmailBrandConfig } from "../orders/emails/types";
 import type { EmailSender, SendOutcome } from "../orders/webhooks/sender";
@@ -144,7 +144,7 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   const maxSends = deps.maxSendsPerRun ?? 50;
   const staleAfterMs = deps.staleClaimMs ?? DEFAULT_JOB_STALE_CLAIM_MS;
   const sendTimeoutMs = deps.sendTimeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
-  const log = deps.log ?? ((e) => console.info("[review-requests]", JSON.stringify(e)));
+  const log = reviewTelemetry(deps.log);
   const elapsedClock = deps.elapsedClock ?? Date.now;
   const startedAtMs = elapsedClock();
   const sendBudgetMs = deps.sendBudgetMs ?? DEFAULT_SEND_BUDGET_MS;
@@ -226,8 +226,8 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
     try {
       liveStatuses = await deps.orderStatusLookup(needsLiveCheckIds);
       liveLookupPerformed = true;
-    } catch (error) {
-      const msg = error instanceof Error ? error.message.slice(0, 160) : "unknown_error";
+    } catch {
+      const msg = "shopify_lookup_failed";
       log({ event: "shopify_order_status_lookup_failed", enabled, error: msg });
       if (enabled) liveStatusUnavailable = "shopify_lookup_failed";
     }
@@ -547,10 +547,12 @@ async function dispatchReviewEmail(input: {
         },
         input.sendTimeoutMs,
       );
-    } catch (error) {
-      const msg = error instanceof Error ? error.message.slice(0, 160) : "send_exception";
+    } catch {
+      const msg = "send_exception";
       outcome = { ok: false, retryable: true, uncertain: true, error: msg };
     }
+
+    if (!outcome.ok) outcome = { ...outcome, error: safeSenderError(outcome.error) };
 
     if (!outcome.ok && outcome.idempotentConflict) {
       const accepted = claim.sendUncertain && claim.previousError !== IDEMPOTENT_CONFLICT;
@@ -563,9 +565,6 @@ async function dispatchReviewEmail(input: {
       log({
         event: "sent",
         kind,
-        orderId,
-        to: maskEmail(input.email),
-        messageId: outcome.id,
         attempt: claim.attempts,
         duplicateAtResend: outcome.duplicate === true,
       });
@@ -598,7 +597,7 @@ async function dispatchReviewEmail(input: {
     });
     return "failed";
   } catch (error) {
-    const msg = error instanceof Error ? error.message.slice(0, 160) : "unexpected_error";
+    const msg = "review_persistence_failed";
     await emailStore.markFailed(kind, orderId, claim.token, msg, false).catch(() => {});
     throw error;
   }

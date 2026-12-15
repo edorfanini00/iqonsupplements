@@ -339,3 +339,13 @@ test("Storefront image lookup builds the query from variant ids and maps the res
   assert.deepEqual(map.get("variant:8001"), { handle: "creatine-monohydrate", imageUrl: "https://cdn.shopify.com/creatine.jpg" });
   assert.equal((await storefrontImageLookup({}, 1000, fetcher)(["1"], [])).size, 0);
 });
+
+test("image lookup privacy: fixed error and byte-identical fallback choices", async () => {
+  const order=await snapshot();
+  const items=order.lineItems.map(i=>({...i,imageUrl:null}));
+  const expected=await resolveLineItemImages(items,BRAND,null);
+  const logs:unknown[]=[];
+  const actual=await resolveLineItemImages(items,BRAND,async()=>{throw Object.assign(new Error("SYNTHETIC_IMAGE_PRIVATE"),{cause:{token:"SYNTHETIC_IMAGE_PRIVATE"}});},e=>logs.push(e));
+  assert.deepEqual(actual,expected);
+  assert.deepEqual(logs,[{event:"storefront_image_lookup_failed",error:"storefront_image_lookup_failed"}]);
+});

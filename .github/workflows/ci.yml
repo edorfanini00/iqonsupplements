@@ -103,7 +103,7 @@ jobs:
       # Review unit/template suites use synthetic in-memory fixtures. Database integration
       # stays excluded until its dedicated fixture is explicitly provisioned.
       - name: Review unit & template tests
-        run: node --import tsx --test tests/reviews/unit.test.ts tests/reviews/templates.test.ts
+        run: node --import tsx --test tests/reviews/unit.test.ts tests/reviews/templates.test.ts tests/reviews/privacy.test.ts
 
       - name: Lifecycle consent, delivery and Postgres concurrency tests
         env:

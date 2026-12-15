@@ -94,8 +94,8 @@ export async function resolveLineItemImages(
         [...new Set(needs.map((i) => i.variantId).filter((v): v is string => !!v))],
         [...new Set(needs.map((i) => i.productId).filter((p): p is string => !!p))],
       );
-    } catch (error) {
-      log({ event: "storefront_image_lookup_failed", error: error instanceof Error ? error.message : "unknown" });
+    } catch {
+      log({ event: "storefront_image_lookup_failed", error: "storefront_image_lookup_failed" });
     }
   }
   return items.map((item) => {

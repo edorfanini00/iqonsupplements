@@ -61,6 +61,8 @@ const CONFIGURATION = new Set([
 /** Resend answers these before accepting anything; every other error may have been delivered. */
 const REJECTED_UNSENT = new Set([...PERMANENT, ...CONFIGURATION]);
 
+const SAFE_PROVIDER_NAMES = new Set([...REJECTED_UNSENT, "application_error", "internal_server_error", "concurrent_idempotent_requests", "invalid_idempotent_request"]);
+
 /**
  * Resend reports an unverified From domain as a 403 validation_error. Only auth
  * statuses or wording about the sender domain / From address count as setup
@@ -75,7 +77,7 @@ function isConfigurationError(error: { name: string; message?: string; statusCod
 export function classifyResendError(error: { name: string; message?: string; statusCode?: number | null }): Extract<SendOutcome, { ok: false }> {
   const uncertain = !REJECTED_UNSENT.has(error.name);
   const permanent = PERMANENT.has(error.name) && !isConfigurationError(error);
-  return { ok: false, retryable: !permanent, uncertain, error: `resend_${error.name}` };
+  return { ok: false, retryable: !permanent, uncertain, error: SAFE_PROVIDER_NAMES.has(error.name) ? `resend_${error.name}` : "resend_unknown_error" };
 }
 
 type ResendLike = Pick<Resend, "emails">;
@@ -117,8 +119,8 @@ export function resendSender(env: Env = process.env, client?: ResendLike): Email
           return classifyResendError(result.error);
         }
         return { ok: true, id: result.data?.id ?? null };
-      } catch (error) {
-        return { ok: false, retryable: true, uncertain: true, error: error instanceof Error ? `resend_exception:${error.message.slice(0, 120)}` : "resend_exception" };
+      } catch {
+        return { ok: false, retryable: true, uncertain: true, error: "resend_exception" };
       } finally {
         clearTimeout(timer);
       }
