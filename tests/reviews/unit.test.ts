@@ -1421,3 +1421,254 @@ test("B-NB2: backfill resolves a shipped line by its Shopify product handle when
   assert.equal(report.ineligibleByReason.no_eligible_products, undefined);
   assert.equal(report.enqueued, 1);
 });
+
+// Delivery-state regressions use fake providers and an in-memory ledger only.
+const DELIVERY_ORDER = "99988001";
+const deliveryTimeout = { ok: false as const, retryable: true, uncertain: true, error: "resend_timeout" };
+const deliveryRejected = { ok: false as const, retryable: true, uncertain: false, error: "resend_rate_limit_exceeded" };
+const deliveryConflict = { ok: false as const, retryable: true, uncertain: true, error: "resend_invalid_idempotent_request", idempotentConflict: true };
+
+async function deliveryFixture(kind: "review_request" | "review_reminder" = "review_request") {
+  let now = Date.UTC(2026, 11, 15);
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  reviewStore.sendingEnabledAt = new Date(now - 30 * DAY_MS);
+  seedShippedOrder(emailStore, { orderId: DELIVERY_ORDER, email: "synthetic@customer.test", shippedAtMs: now - 20 * DAY_MS, titles: ["NMN"] });
+  const sender = new FakeSender();
+  const deps = { now: () => new Date(now), emailStore, reviewStore, sender,
+    env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: TOKEN_SECRET },
+    imageLookup: null, orderStatusLookup: paidLookup(), log: () => {} };
+  if (kind === "review_reminder") {
+    await runReviewRequestsJob(deps);
+    now += 8 * DAY_MS;
+    sender.attempts.length = 0;
+    sender.sent.length = 0;
+  }
+  return { deps, emailStore, reviewStore, sender, advance: (ms: number) => { now += ms; },
+    row: () => emailStore.get(kind, DELIVERY_ORDER)! };
+}
+
+for (const kind of ["review_request", "review_reminder"] as const) {
+  for (const fallback of ["commits", "throws_before", "throws_after"] as const) {
+    test(`delivery uncertainty: ${kind} accepted, markSent lost, fallback ${fallback}, no resend at 48h`, async () => {
+      const f = await deliveryFixture(kind);
+      f.emailStore.failMarkSent = 1;
+      const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+      f.emailStore.markFailed = async (...args) => {
+        if (fallback !== "throws_before") await markFailed(...args);
+        if (fallback !== "commits") throw new Error("synthetic fallback response lost");
+      };
+      await assert.rejects(runReviewRequestsJob(f.deps), /connection reset/);
+      assert.equal(f.sender.attempts.length, 1);
+      assert.equal(f.row().status, fallback === "throws_before" ? "sending" : "failed");
+      if (fallback !== "throws_before") assert.equal(f.row().sendUncertain, true);
+      f.advance(2 * DAY_MS);
+      await runReviewRequestsJob(f.deps);
+      assert.equal(f.sender.attempts.length, 1, "no send after provider key expiration");
+      assert.equal(f.row().status, "sent_unconfirmed");
+      assert.equal(f.row().sendUncertain, true);
+    });
+  }
+
+  test(`delivery uncertainty: ${kind} markSent commits then throws; response fails but sent is terminal`, async () => {
+    const f = await deliveryFixture(kind);
+    const markSent = f.emailStore.markSent.bind(f.emailStore);
+    f.emailStore.markSent = async (...args) => { await markSent(...args); throw new Error("synthetic response lost"); };
+    await assert.rejects(runReviewRequestsJob(f.deps), /synthetic response lost/);
+    assert.equal(f.row().status, "sent");
+    assert.equal(f.row().messageId, "msg_1");
+    assert.equal(f.row().lastError, null);
+    f.advance(2 * DAY_MS);
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.sender.attempts.length, 1);
+    assert.equal(f.row().status, "sent");
+  });
+
+  test(`delivery uncertainty: ${kind} lost markSent replays exact body inside window`, async () => {
+    const f = await deliveryFixture(kind);
+    f.emailStore.failMarkSent = 1;
+    await assert.rejects(runReviewRequestsJob(f.deps));
+    const saved = structuredClone(f.row().snapshot);
+    f.advance(60 * 60_000); // New tokens would change the body if uncertainty were lost.
+    f.sender.script.push({ ok: true, id: "msg_1", duplicate: true });
+    await runReviewRequestsJob(f.deps);
+    assert.deepEqual(f.sender.attempts[1], f.sender.attempts[0]);
+    assert.deepEqual(f.row().snapshot, saved);
+    assert.equal(f.row().status, "sent");
+  });
+}
+
+for (const mode of ["timeout", "throw"] as const) {
+  test(`delivery uncertainty: ${mode} plus precommit markFailed failure stays uncertain`, async () => {
+    const f = await deliveryFixture();
+    if (mode === "timeout") f.sender.script.push(deliveryTimeout);
+    else f.sender.send = async message => { f.sender.attempts.push(message); throw new Error("synthetic transport failure"); };
+    const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+    let writes = 0;
+    f.emailStore.markFailed = async (...args) => { if (++writes === 1) throw new Error("synthetic write failure"); await markFailed(...args); };
+    await assert.rejects(runReviewRequestsJob(f.deps), /synthetic write failure/);
+    assert.equal(f.row().sendUncertain, true);
+    f.advance(2 * DAY_MS);
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.sender.attempts.length, 1);
+    assert.equal(f.row().status, "sent_unconfirmed");
+  });
+}
+
+test("delivery uncertainty: a definite retryable rejection stays retryable after persistence failure", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryRejected);
+  const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+  let writes = 0;
+  f.emailStore.markFailed = async (...args) => { if (++writes === 1) throw new Error("synthetic write failure"); await markFailed(...args); };
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  assert.equal(f.row().sendUncertain, false);
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 2);
+  assert.equal(f.row().status, "sent");
+});
+
+test("delivery uncertainty: a definite permanent rejection remains terminal", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push({ ok: false, retryable: false, uncertain: false, error: "resend_validation_error" });
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().status, "skipped");
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 1);
+});
+
+test("delivery uncertainty: failure before provider call remains certainly unsent", async () => {
+  const f = await deliveryFixture();
+  const isSuppressed = f.reviewStore.isSuppressed.bind(f.reviewStore);
+  let checks = 0;
+  f.reviewStore.isSuppressed = async input => { if (++checks === 2) throw new Error("synthetic pre-send failure"); return isSuppressed(input); };
+  await assert.rejects(runReviewRequestsJob(f.deps), /synthetic pre-send failure/);
+  assert.equal(f.sender.attempts.length, 0);
+  assert.equal(f.row().sendUncertain, false);
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 1);
+  assert.equal(f.row().status, "sent");
+});
+
+test("delivery uncertainty: a certain rejection on replay cannot clear prior uncertainty", async () => {
+  const f = await deliveryFixture();
+  f.emailStore.failMarkSent = 1;
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  f.advance(60 * 60_000);
+  f.sender.script.push(deliveryRejected);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().sendUncertain, true);
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 2);
+  assert.equal(f.row().status, "sent_unconfirmed");
+});
+
+for (const failedWrite of [false, true]) {
+  test(`delivery uncertainty: first/repeated conflicts do not confirm delivery, failed write=${failedWrite}`, async () => {
+    const f = await deliveryFixture();
+    f.sender.script.push(deliveryConflict, deliveryConflict);
+    if (failedWrite) {
+      const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+      let writes = 0;
+      f.emailStore.markFailed = async (...args) => { if (++writes === 1) throw new Error("synthetic write failure"); await markFailed(...args); };
+      await assert.rejects(runReviewRequestsJob(f.deps));
+    } else await runReviewRequestsJob(f.deps);
+    assert.equal(f.row().lastError, deliveryConflict.error);
+    assert.equal(f.row().sendUncertain, true);
+    f.advance(60 * 60_000);
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.row().status, "failed", "conflict alone is not confirmation");
+    assert.equal(f.row().lastError, deliveryConflict.error);
+    f.advance(2 * DAY_MS);
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.sender.attempts.length, 2);
+    assert.equal(f.row().status, "sent_unconfirmed");
+  });
+}
+
+test("delivery uncertainty: conflict after ambiguous transport still confirms under existing policy", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryTimeout, deliveryConflict);
+  await runReviewRequestsJob(f.deps);
+  f.advance(60 * 60_000);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().status, "sent");
+  assert.equal(f.row().messageId, null);
+});
+
+test("delivery uncertainty: accepted replay conflict plus lost markSent preserves confirmation evidence", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryTimeout, deliveryConflict, deliveryConflict);
+  await runReviewRequestsJob(f.deps);
+  f.advance(60 * 60_000);
+  f.emailStore.failMarkSent = 1;
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  assert.equal(f.row().sendUncertain, true);
+  assert.equal(f.row().lastError, "review_persistence_failed");
+  f.advance(60 * 60_000);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().status, "sent");
+});
+
+test("delivery uncertainty: a pre-send failure on conflict replay retains its classification", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryConflict, deliveryConflict);
+  await runReviewRequestsJob(f.deps);
+  const isSuppressed = f.reviewStore.isSuppressed.bind(f.reviewStore);
+  let checks = 0;
+  f.reviewStore.isSuppressed = async input => { if (++checks === 2) throw new Error("synthetic pre-send failure"); return isSuppressed(input); };
+  f.advance(60 * 60_000);
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  assert.equal(f.row().lastError, deliveryConflict.error);
+  assert.equal(f.sender.attempts.length, 1);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().status, "failed");
+  assert.equal(f.row().lastError, deliveryConflict.error);
+});
+
+test("delivery uncertainty: lost fallback leaves busy claim then replays stored body when stale", async () => {
+  const f = await deliveryFixture();
+  f.emailStore.failMarkSent = 1;
+  f.emailStore.markFailed = async () => { throw new Error("synthetic unavailable ledger"); };
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 1, "fresh sending claim cannot be taken");
+  f.advance(6 * 60_000);
+  f.sender.script.push({ ok: true, id: "msg_1", duplicate: true });
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 2);
+  assert.deepEqual(f.sender.attempts[1], f.sender.attempts[0]);
+  assert.equal(f.row().status, "sent");
+});
+
+test("delivery uncertainty: markFailed commits then throws; fallback cannot rewrite its outcome", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryTimeout);
+  const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+  f.emailStore.markFailed = async (...args) => { await markFailed(...args); throw new Error("synthetic response lost"); };
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  assert.equal(f.row().status, "failed");
+  assert.equal(f.row().lastError, "resend_timeout");
+  assert.equal(f.row().sendUncertain, true);
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 1);
+  assert.equal(f.row().status, "sent_unconfirmed");
+});
+
+for (const offset of [0, 1]) {
+  test(`delivery uncertainty: provider replay cutoff at 23 hours plus ${offset}ms`, async () => {
+    const f = await deliveryFixture();
+    f.emailStore.failMarkSent = 1;
+    await assert.rejects(runReviewRequestsJob(f.deps));
+    f.advance(23 * 60 * 60_000 + offset);
+    f.sender.script.push({ ok: true, id: "msg_1", duplicate: true });
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.sender.attempts.length, offset === 0 ? 2 : 1);
+    assert.equal(f.row().status, offset === 0 ? "sent" : "sent_unconfirmed");
+  });
+}

@@ -509,6 +509,12 @@ async function dispatchReviewEmail(input: {
     return "claim_busy";
   }
 
+  // Persistence/response failure is not evidence that the provider rejected a send.
+  // Keep prior uncertainty (and conflict classification) even if a pre-send check fails.
+  let sendUncertain = claim.sendUncertain;
+  let persistenceError = claim.previousError === IDEMPOTENT_CONFLICT
+    ? IDEMPOTENT_CONFLICT
+    : "review_persistence_failed";
   try {
     // Revalidate opt-out and review state AFTER acquiring the atomic claim, immediately before sending.
     if (await reviewStore.isSuppressed({ orderId, emailHash: input.emailHash })) {
@@ -533,6 +539,7 @@ async function dispatchReviewEmail(input: {
       kind === "review_request" ? `review-request/${orderId}` : `review-reminder/${orderId}`;
 
     let outcome: SendOutcome;
+    sendUncertain = true;
     try {
       outcome = await sender.send(
         {
@@ -559,6 +566,13 @@ async function dispatchReviewEmail(input: {
       log({ event: "resend_idempotent_conflict", kind, orderId, treatedAs: accepted ? "sent" : "uncertain" });
       if (accepted) outcome = { ok: true, id: null, duplicate: true };
     }
+
+    // Accepted and ambiguous outcomes must stay protected if any ledger write fails.
+    // Only a definite rejection can establish that this attempt was not accepted.
+    sendUncertain = claim.sendUncertain || outcome.ok || outcome.uncertain;
+    persistenceError = !outcome.ok && outcome.idempotentConflict
+      ? IDEMPOTENT_CONFLICT
+      : "review_persistence_failed";
 
     if (outcome.ok) {
       await emailStore.markSent(kind, orderId, claim.token, outcome.id);
@@ -597,8 +611,10 @@ async function dispatchReviewEmail(input: {
     });
     return "failed";
   } catch (error) {
-    const msg = "review_persistence_failed";
-    await emailStore.markFailed(kind, orderId, claim.token, msg, false).catch(() => {});
+    // markFailed only updates our still-sending claim: a committed markSent remains
+    // terminal even if its response was lost. If this fallback also fails, the
+    // stale sending claim uses the store's same bounded replay/expiry protection.
+    await emailStore.markFailed(kind, orderId, claim.token, persistenceError, sendUncertain).catch(() => {});
     throw error;
   }
 }
