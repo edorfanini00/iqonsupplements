@@ -99,6 +99,18 @@ jobs:
       - name: SEO unit tests
         run: node --import tsx --test tests/seo/*.test.ts
 
+      # Instagram/Facebook Shop checkout bridge and skincare feed, against a synthetic Storefront (no network).
+      - name: Meta Shop checkout bridge & feed tests
+        run: node --test tests/meta-commerce.test.mjs
+
+      # Trusted (physical CDP) click through the real form in Chromium: the visitor's consent must survive React's
+      # re-render into the browser's own form serialization. Local fixture only; every other host fails DNS.
+      - name: Meta Shop handoff consent (real browser click)
+        run: |
+          CHROME_PATH="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME_PATH" ]; then npx playwright-core install chromium-headless-shell; fi
+          CHROME_PATH="$CHROME_PATH" node --test tests/e2e/meta-checkout-consent.e2e.mjs
+
       # Review unit/template suites use synthetic in-memory fixtures. Database integration
       # stays excluded until its dedicated fixture is explicitly provisioned.
       - name: Review unit & template tests
