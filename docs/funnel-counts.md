@@ -44,7 +44,8 @@ Handles must be in the storefront catalog (`lib/catalog.ts`). Requests for any o
 
 ## Read: `GET /api/funnel/daily?from=YYYY-MM-DD&to=YYYY-MM-DD`
 
-- Requires the existing admin session. It uses `requireAdminSession`, the same guard as the accounting admin routes; no new auth is added. The route sits outside `/api/affiliates/*` so `proxy.ts` does not relay it.
+- Requires the existing admin session through `requireAdminSession` (`lib/affiliates/auth-guards.ts`); no new auth is added. The route sits outside `/api/affiliates/*`, so `proxy.ts` does not relay it.
+- The local `app/api/affiliates/admin/*` route files also import this guard, but in production `proxy.ts` relays every `/api/affiliates/*` request to the shared service, so those local handlers do not run there. This route is therefore the **first live direct caller** of `requireAdminSession`; verify it live before relying on it (see the enable checklist).
 - The range uses inclusive UTC days, at most 366 days.
 - Returns `{ok, from, to, rows: [{date, handle, step, count}]}` with `Cache-Control: no-store`.
 
@@ -79,3 +80,20 @@ ORDER BY "date", handle, step;
 - **Landing per tab.** Some browsers copy `sessionStorage` into a duplicated tab. A blocked `sessionStorage` sends no landing, but still sends `product_view`.
 - **Catalog.** Only handles in `lib/catalog.ts` are counted. A product sold only through Shopify tags, and absent from the catalog file, is not counted until it is added there.
 - **UTC days.** Dates are UTC server days, not America/New_York days.
+- **`product_view` counts document loads, not perceived page views.** It is sent once per product-page document load (with consent). The consent-freshness boundary in `lib/shopify-consent.ts` reloads the page when the window regains focus (`lib/shopify-consent.ts:87`), and also on a back/forward-cache restore or a consent change in another tab. Each reload sends another `product_view`. Switching away from a product tab and back therefore adds a view, so the total exceeds the page views a visitor would perceive. The `landing` step is not repeated by these reloads, because the tab's `sessionStorage` flag survives them.
+- **`handoff_click` counts handles, not clicks.** One checkout activation adds 1 for **each distinct catalog handle** in the bag. A bag with three different products adds 3. The total is the number of product handles handed off to checkout, not the number of checkout clicks or checkouts.
+
+## Enable checklist
+
+Do these in order. Do not skip a step, and do not set the flag first.
+
+1. **Owner approval.** The owner approves turning on first-party counting in production.
+2. **Apply the migration.** Run `prisma migrate deploy` against the production database, so `supplements_funnel_daily_counts` exists. Deploys never do this (see "Migration and rollback").
+   - If the flag is set before this step, nothing is stored, but every counted request logs `[api/funnel] count not stored (P2010)`. That is log noise, not data loss beyond the missing counts; apply the migration to stop it.
+3. **Rate-limit the ingest.** Add a Vercel Firewall rate-limit rule on `POST /api/funnel`, keyed by client IP. The endpoint has no per-client limit of its own, because it processes no identifier.
+4. **Set the flag.** Set `FUNNEL_COUNTS_ENABLED=1` for Production and redeploy.
+5. **Verify the read route live.**
+   - A real admin session gets `200` from `GET /api/funnel/daily?from=YYYY-MM-DD&to=YYYY-MM-DD`.
+   - A request without an admin session (signed out, or a non-admin affiliate) gets `401` or `403`.
+   - This matters because this route is the first live direct caller of `requireAdminSession`: the `/api/affiliates/*` callers are relayed by `proxy.ts` and never ran it in production.
+   - Fallback: if the admin route does not return `200` for a real admin, read the counts with the read-only SQL above until the route is fixed. If a non-admin ever gets `200`, unset the flag and treat it as a security issue.

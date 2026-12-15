@@ -1,0 +1,11 @@
+{
+ "_comment": "Exact merged ritual hero framing change (owner-selected photography), PR #55 (squash commit 23cad4ee0e290decc96846b8bcc09713ffbab3d6, 12 Dec 2026, risk tier LOW): one comment and the desktop supplements-hero object-position only. Each [before, after] pair must occur exactly once; tests/new-skincare-only.test.ts reverses it before the historical preservation check, so any other byte change in app/commerce.css still fails.",
+ "replacements": {
+  "app/commerce.css": [
+   [
+    "\n/* Keep the complete heads visible in the coastal photography. */\n.campaign-hero:not(.campaign-hero-skin) .campaign-image img { object-position:center 20%; }\n@media (min-width:761px) and (max-width:1050px) {\n",
+    "\n/* Keep the whole glass and IQON jar of the ritual photograph clear of the featured-product card. */\n.campaign-hero:not(.campaign-hero-skin) .campaign-image img { object-position:center bottom; }\n@media (min-width:761px) and (max-width:1050px) {\n"
+   ]
+  ]
+ }
+}

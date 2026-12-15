@@ -1,0 +1,41 @@
+{
+ "_comment": "Exact merged review-request changes to protected files, PR #57 (merge commit 184d74b29252e07efe797720723b8ad13e98fb96, 14 Dec 2026): /review excluded from the Meta pixel, review-only Product JSON-LD ratings from real published reviews, no-referrer on /review links, and the test:reviews script. Each [before, after] pair must occur exactly once; tests/new-skincare-only.test.ts reverses them before the historical preservation check (lib/seo.ts then still must hash to its existing candidateSha256), so any other byte change still fails.",
+ "replacements": {
+  "lib/meta-pixel.ts": [
+   [
+    "export function isStorefrontPath(pathname: string) {\n  return !/^\\/(account|affiliates|api)(\\/|$)/.test(pathname);\n}\n",
+    "export function isStorefrontPath(pathname: string) {\n  // /review pages carry a signed review/unsubscribe token in the URL: never send them to Meta.\n  return !/^\\/(account|affiliates|api|review)(\\/|$)/.test(pathname);\n}\n"
+   ]
+  ],
+  "lib/seo.ts": [
+   [
+    "import type { Category, Product, StoreCatalog } from \"./catalog\";\nimport { isActiveSkincareHandle, isHeldSkincareHandle } from \"./skincare-identity\";\n",
+    "import type { Category, Product, StoreCatalog } from \"./catalog\";\nimport type { CustomerReview } from \"./reviews\";\nimport { isActiveSkincareHandle, isHeldSkincareHandle } from \"./skincare-identity\";\n"
+   ],
+   [
+    " * verifiable one-time offer, so no Product node is emitted for them (an offer-less Product is an invalid rich\n * result). No ratings, GTINs or policies. */\nexport function productJsonLd(product: Product, comingSoon: boolean): JsonLd | null {\n  const variant = product.variants?.find(v => v.available) || product.variants?.[0];\n",
+    " * verifiable one-time offer, so no Product node is emitted for them (an offer-less Product is an invalid rich\n * result). `aggregateRating` and `review` are emitted ONLY when real published customer reviews exist — never\n * from design previews or synthetic ratings. */\nexport function productJsonLd(product: Product, comingSoon: boolean, publishedReviews: CustomerReview[] = []): JsonLd | null {\n  const variant = product.variants?.find(v => v.available) || product.variants?.[0];\n"
+   ],
+   [
+    "  };\n  return {\n",
+    "  };\n  const realReviews = publishedReviews.filter(\n    r => r.productId === product.id && Number.isInteger(r.rating) && r.rating >= 1 && r.rating <= 5 && Boolean(r.text?.trim()),\n  );\n  const ratingData = realReviews.length > 0 ? {\n    aggregateRating: {\n      \"@type\": \"AggregateRating\",\n      ratingValue: Number((realReviews.reduce((sum, r) => sum + r.rating, 0) / realReviews.length).toFixed(2)),\n      reviewCount: realReviews.length,\n      bestRating: 5,\n      worstRating: 1,\n    },\n    review: realReviews.slice(0, 20).map(r => ({\n      \"@type\": \"Review\",\n      author: {\"@type\": \"Person\", name: r.author},\n      datePublished: r.date,\n      ...(r.title?.trim() ? {name: r.title.trim()} : {}),\n      reviewBody: r.text,\n      reviewRating: {\"@type\": \"Rating\", ratingValue: r.rating, bestRating: 5, worstRating: 1},\n    })),\n  } : {};\n  return {\n"
+   ],
+   [
+    "    brand: {\"@type\": \"Brand\", name: SITE_NAME}, url: canonicalUrl(`/products/${product.id}`), offers: offer,\n  };\n",
+    "    brand: {\"@type\": \"Brand\", name: SITE_NAME}, url: canonicalUrl(`/products/${product.id}`), offers: offer,\n    ...ratingData,\n  };\n"
+   ]
+  ],
+  "next.config.ts": [
+   [
+    "      }),\n    ];\n",
+    "      }),\n      // Review and unsubscribe links carry a signed bearer token in the path: never send it on as a referrer.\n      ...[\"/review\", \"/review/:path*\"].map(source => ({source, headers: [{key: \"Referrer-Policy\", value: \"no-referrer\"}]})),\n    ];\n"
+   ]
+  ],
+  "package.json": [
+   [
+    "    \"test:order-emails\": \"node --import tsx --test tests/orders/*.test.ts\",\n    \"test:affiliate-ui\": \"vitest run --config tests/ui/vitest.config.mjs\",\n",
+    "    \"test:order-emails\": \"node --import tsx --test tests/orders/*.test.ts\",\n    \"test:reviews\": \"node --import tsx --test tests/reviews/*.test.ts\",\n    \"test:affiliate-ui\": \"vitest run --config tests/ui/vitest.config.mjs\",\n"
+   ]
+  ]
+ }
+}
