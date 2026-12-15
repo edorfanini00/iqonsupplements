@@ -1,0 +1,61 @@
+{
+ "_comment": "Exact owner-authorized first-party funnel count hooks (15 Dec 2026, measurement option (a), FUNNEL_COUNTS_ENABLED off by default). Each [before, after] pair must occur exactly once; tests/new-skincare-only.test.ts reverses them before every historical preservation check, so any other byte change still fails.",
+ "replacements": {
+  "app/store-shell.tsx": [
+   [
+    "import { Suspense, useCallback, createContext, useContext, useEffect, useId, useMemo, useState, useRef, type ReactNode, type SyntheticEvent } from \"react\";",
+    "import { Suspense, useCallback, createContext, useContext, useEffect, useId, useMemo, useState, useRef, type MouseEvent, type ReactNode, type SyntheticEvent } from \"react\";"
+   ],
+   [
+    "import { attributionReady, needsCheckoutReview, validateNativeCheckoutUrl } from \"@/lib/google-attribution\";",
+    "import { CHECKOUT_HOST, attributionReady, needsCheckoutReview, validateNativeCheckoutUrl } from \"@/lib/google-attribution\";"
+   ],
+   [
+    "import { trackCartAddition } from \"@/lib/meta-pixel\";\n",
+    "import { trackCartAddition } from \"@/lib/meta-pixel\";\nimport { sendFunnelStep, trackFunnelHandoff } from \"@/lib/funnel-counts\";\n"
+   ],
+   [
+    "openBag:()=>void; closeBag:()=>void; subtotal:number; count:number};",
+    "openBag:()=>void; closeBag:()=>void; subtotal:number; count:number; funnelCounts:boolean};"
+   ],
+   [
+    "export function StoreShell({children,catalog}:{children:ReactNode;catalog:StoreCatalog}) {",
+    "export function StoreShell({children,catalog,funnelCounts=false}:{children:ReactNode;catalog:StoreCatalog;funnelCounts?:boolean}) {"
+   ],
+   [
+    "        if(snapshot)trackCartAddition(snapshot.items,variant.id,quantity);\n",
+    "        if(snapshot)trackCartAddition(snapshot.items,variant.id,quantity);\n        // Counted only after the server confirms the add and returns this line.\n        if(snapshot&&snapshot.items.some(item=>item.variantId===variant.id))sendFunnelStep(funnelCounts,id,\"add_to_cart\");\n"
+   ],
+   [
+    "subtotal,count,costs:live?costs:NO_COSTS};",
+    "subtotal,count,costs:live?costs:NO_COSTS,funnelCounts};"
+   ],
+   [
+    "  const {prepareCheckout,cartRevision,checkoutCurrent,busy,ready}=useStore();",
+    "  const {prepareCheckout,cartRevision,checkoutCurrent,busy,ready,cart,funnelCounts}=useStore();"
+   ],
+   [
+    "  const anchor=useRef<HTMLAnchorElement|null>(null);\n",
+    "  const anchor=useRef<HTMLAnchorElement|null>(null);\n  const handedOff=useRef<object|null>(null);\n"
+   ],
+   [
+    "  if(!valid)return <>",
+    "  // Count a genuine activation (pointer click, keyboard Enter, middle click) of the prepared\n  // Shopify link once per preparation. Never prevents, awaits or alters the navigation.\n  const handoff=(event:MouseEvent<HTMLAnchorElement>)=>{\n    guard(event);\n    if(event.defaultPrevented||!prepared||handedOff.current===prepared||(event.type===\"auxclick\"&&event.button!==1))return;\n    try {\n      if(new URL(event.currentTarget.href).hostname!==CHECKOUT_HOST)return;\n      handedOff.current=prepared;trackFunnelHandoff(funnelCounts,cart.map(item=>item.id));\n    } catch { /* Counting never interferes with checkout. */ }\n  };\n  if(!valid)return <>"
+   ],
+   [
+    "onPointerDownCapture={guard} onKeyDownCapture={guard} onClick={guard} onAuxClick={guard} onContextMenu={guard}>",
+    "onPointerDownCapture={guard} onKeyDownCapture={guard} onClick={handoff} onAuxClick={handoff} onContextMenu={guard}>"
+   ]
+  ],
+  "app/layout.tsx": [
+   [
+    "import { getStoreCatalog } from \"@/lib/shopify.server\";\n",
+    "import { getStoreCatalog } from \"@/lib/shopify.server\";\nimport { funnelCountsEnabled } from \"@/lib/funnel-counts.server\";\n"
+   ],
+   [
+    "<StoreShell catalog={catalog}>",
+    "<StoreShell catalog={catalog} funnelCounts={funnelCountsEnabled()}>"
+   ]
+  ]
+ }
+}

@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, useCallback, createContext, useContext, useEffect, useId, useMemo, useState, useRef, type ReactNode, type SyntheticEvent } from "react";
+import { Suspense, useCallback, createContext, useContext, useEffect, useId, useMemo, useState, useRef, type MouseEvent, type ReactNode, type SyntheticEvent } from "react";
 import { ArrowRight, Minus, Plus, Search, ShoppingBag, X } from "lucide-react";
 import { Sheet, SheetContent, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { StoreNavigation } from "./store-navigation";
@@ -15,15 +15,16 @@ import { DEFAULT_SUPPORT_EMAIL } from "@/lib/orders/emails/format";
 import { STORE_POLICY_LINKS } from "@/lib/store-policies";
 import { GoogleAttribution } from "./google-attribution";
 import { nativeConsent, nativeConsentRevision, holdNativeRefreshForCart, NATIVE_CONSENT_INVALIDATED, NATIVE_CONSENT_RELOADING, type VisitorConsent } from "@/lib/shopify-consent";
-import { attributionReady, needsCheckoutReview, validateNativeCheckoutUrl } from "@/lib/google-attribution";
+import { CHECKOUT_HOST, attributionReady, needsCheckoutReview, validateNativeCheckoutUrl } from "@/lib/google-attribution";
 import { StorefrontMetaPixel } from "./meta-pixel";
 import { trackCartAddition } from "@/lib/meta-pixel";
+import { sendFunnelStep, trackFunnelHandoff } from "@/lib/funnel-counts";
 import type { CartSnapshot } from "@/lib/shopify";
 import { shopifySrcSet } from "@/lib/responsive-images";
 import { comingSoonSkincareDepartment } from "@/lib/new-skincare";
 import { RETINOL_RX_HANDLE, RETINOL_RX_COMPANIONS, stacksWithRetinolRx } from "@/lib/retinol-rx-path";
 
-type StoreContextType = {department:Category; products:Product[]; mode:StoreCatalog["mode"]; currency:string; busy:boolean; ready:boolean; error:string; prepareCheckout:(consent:VisitorConsent,signal:AbortSignal)=>Promise<string>; cartRevision:number; checkoutCurrent:(revision:number)=>boolean; retryCart:()=>void; discountCodes:CartSnapshot["discountCodes"]; applyDiscounts:(codes:string[])=>Promise<boolean>; cart: CartItem[]; add: (id:string,quantity?:number,variantId?:string)=>void; costs:BagCosts; update:(key:string,quantity:number)=>void; openBag:()=>void; closeBag:()=>void; subtotal:number; count:number};
+type StoreContextType = {department:Category; products:Product[]; mode:StoreCatalog["mode"]; currency:string; busy:boolean; ready:boolean; error:string; prepareCheckout:(consent:VisitorConsent,signal:AbortSignal)=>Promise<string>; cartRevision:number; checkoutCurrent:(revision:number)=>boolean; retryCart:()=>void; discountCodes:CartSnapshot["discountCodes"]; applyDiscounts:(codes:string[])=>Promise<boolean>; cart: CartItem[]; add: (id:string,quantity?:number,variantId?:string)=>void; costs:BagCosts; update:(key:string,quantity:number)=>void; openBag:()=>void; closeBag:()=>void; subtotal:number; count:number; funnelCounts:boolean};
 // Shopify's own figures for the bag: merchandise before product discounts, the discount allocations and its cart total.
 type BagCosts = {merchandise:number; lineDiscounts:DiscountLine[]; orderDiscounts:DiscountLine[]; total:number};
 const NO_COSTS:BagCosts = {merchandise:0,lineDiscounts:[],orderDiscounts:[],total:0};
@@ -33,7 +34,7 @@ export function useStore() {const value=useContext(StoreContext); if(!value) thr
 // The viewBox trims transparent padding; the white footer retains its existing artwork.
 export function Wordmark({large=false}:{large?:boolean}) {return <svg className={`wordmark wordmark-artwork ${large?"wordmark-large":""}`} viewBox={large?"172 64 265 97":"44 46 363 132"} role="img" aria-label="IQON" focusable="false"><image href={large?"/images/brand/iqon-logo.webp":"/images/brand/iqon-logo-label-original.webp"} width={large?600:450} height="225"/></svg>;}
 
-export function StoreShell({children,catalog}:{children:ReactNode;catalog:StoreCatalog}) {
+export function StoreShell({children,catalog,funnelCounts=false}:{children:ReactNode;catalog:StoreCatalog;funnelCounts?:boolean}) {
   const {products,mode}=catalog; const router=useRouter(); const findProduct=(id:string)=>products.find(p=>p.id===id);
   const pathname=usePathname();
   const [cart,setCart]=useState<CartItem[]>([]);
@@ -113,6 +114,8 @@ export function StoreShell({children,catalog}:{children:ReactNode;catalog:StoreC
       if(!variant||!p.available)return;
       setBag(true);void transact({action:"add",id,quantity,variantId:variant.id,purchase:"once"}).then(snapshot=>{
         if(snapshot)trackCartAddition(snapshot.items,variant.id,quantity);
+        // Counted only after the server confirms the add and returns this line.
+        if(snapshot&&snapshot.items.some(item=>item.variantId===variant.id))sendFunnelStep(funnelCounts,id,"add_to_cart");
       });return;
     }
     const item={id,quantity:Math.max(1,Math.min(20,Math.floor(quantity))),purchase:"once" as const,frequency:"once"};
@@ -138,7 +141,7 @@ export function StoreShell({children,catalog}:{children:ReactNode;catalog:StoreC
     return validateNativeCheckoutUrl(data.checkoutUrl);
   },[applySnapshot]);
   const checkoutCurrent=(revision:number)=>revision===cartRevision.current&&!lock.current;
-  const value={department,products,mode,currency,busy,ready:hydrated,error,prepareCheckout,cartRevision:revision,checkoutCurrent,retryCart,discountCodes,applyDiscounts,cart,add,update,openBag:()=>setBag(true),closeBag:()=>setBag(false),subtotal,count,costs:live?costs:NO_COSTS};
+  const value={department,products,mode,currency,busy,ready:hydrated,error,prepareCheckout,cartRevision:revision,checkoutCurrent,retryCart,discountCodes,applyDiscounts,cart,add,update,openBag:()=>setBag(true),closeBag:()=>setBag(false),subtotal,count,costs:live?costs:NO_COSTS,funnelCounts};
   const results=products.filter(p=>`${p.name} ${p.type} ${p.category}`.toLowerCase().includes(query.toLowerCase().trim()));
   if (/^\/affiliates\/(dashboard|admin|shop-manager)(\/|$)/.test(pathname)) return <StoreContext.Provider value={value}><Suspense fallback={null}><StorefrontMetaPixel/>{live&&<GoogleAttribution/>}</Suspense>{children}</StoreContext.Provider>;
   return <StoreContext.Provider value={value}>
@@ -216,12 +219,13 @@ function Footer(){const {mode,currency,department}=useStore();return <footer cla
 // Prepare while the bag/review is visible, then let a genuine link activation
 // run Google's documented cross-domain linker. No handcrafted _gl or cookies.
 export function CheckoutLink({active,children}:{active:boolean;children:ReactNode}){
-  const {prepareCheckout,cartRevision,checkoutCurrent,busy,ready}=useStore();
+  const {prepareCheckout,cartRevision,checkoutCurrent,busy,ready,cart,funnelCounts}=useStore();
   const [generation,refresh]=useState(0);
   const [prepared,setPrepared]=useState<{url:string;consent:VisitorConsent;consentVersion:number;revision:number;key:string}|null>(null);
   const [failure,setFailure]=useState<{message:string;key:string}|null>(null);
   const preparation=useRef<AbortController|null>(null);
   const anchor=useRef<HTMLAnchorElement|null>(null);
+  const handedOff=useRef<object|null>(null);
   const key=`${cartRevision}:${generation}:${active}:${busy}:${ready}`;
   useEffect(()=>{
     const invalidate=()=>{preparation.current?.abort();anchor.current?.removeAttribute("href");setPrepared(null);refresh(n=>n+1);};
@@ -250,7 +254,17 @@ export function CheckoutLink({active,children}:{active:boolean;children:ReactNod
       event.currentTarget.removeAttribute("href");event.preventDefault();event.stopPropagation();setPrepared(null);refresh(n=>n+1);
     }
   };
+  // Count a genuine activation (pointer click, keyboard Enter, middle click) of the prepared
+  // Shopify link once per preparation. Never prevents, awaits or alters the navigation.
+  const handoff=(event:MouseEvent<HTMLAnchorElement>)=>{
+    guard(event);
+    if(event.defaultPrevented||!prepared||handedOff.current===prepared||(event.type==="auxclick"&&event.button!==1))return;
+    try {
+      if(new URL(event.currentTarget.href).hostname!==CHECKOUT_HOST)return;
+      handedOff.current=prepared;trackFunnelHandoff(funnelCounts,cart.map(item=>item.id));
+    } catch { /* Counting never interferes with checkout. */ }
+  };
   if(!valid)return <>{message&&<p role="alert" className="commerce-message">{message}</p>}<button className="button button-dark full-width" disabled={!message} onClick={()=>refresh(n=>n+1)}>{message?"Retry checkout":"Preparing checkout…"}</button></>;
   return <a ref={anchor} className="button button-dark full-width" href={needsCheckoutReview()?"/checkout":prepared.url} referrerPolicy="no-referrer"
-    onPointerDownCapture={guard} onKeyDownCapture={guard} onClick={guard} onAuxClick={guard} onContextMenu={guard}>{children}</a>;
+    onPointerDownCapture={guard} onKeyDownCapture={guard} onClick={handoff} onAuxClick={handoff} onContextMenu={guard}>{children}</a>;
 }
