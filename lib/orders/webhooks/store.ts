@@ -160,7 +160,8 @@ export function prismaTransactionalEmailStore(prisma: PrismaClient, now: () => D
     },
     async getOrderSnapshot(orderId) {
       const row = await table.findUnique({ where: { kind_dedupeKey: { kind: "order_confirmation", dedupeKey: orderId } }, select: { snapshot: true } });
-      const snapshot = row?.snapshot as OrderSnapshot | null | undefined;
+      const observed = await table.findUnique({ where: { kind_dedupeKey: { kind: "order_observation", dedupeKey: orderId } }, select: { snapshot: true, status: true } });
+      const snapshot = (observed?.status === "observed" ? observed.snapshot : row?.snapshot) as OrderSnapshot | null | undefined;
       return snapshot && typeof snapshot === "object" && Array.isArray(snapshot.lineItems) ? snapshot : null;
     },
     async shippedQuantities(orderId, excludeDedupeKey) {

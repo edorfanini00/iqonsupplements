@@ -106,9 +106,15 @@ export interface LedgerEmailState {
   snapshot: unknown;
 }
 
+export interface ObservedShipmentState {
+  status: "observed" | "observed_inactive";
+  snapshot: unknown;
+}
 export interface LedgerOrderCandidate {
   orderId: string;
   orderConfirmation: LedgerEmailState | null;
+  orderObservation?: { snapshot: unknown } | null;
+  observedShipments?: ObservedShipmentState[];
   shipments: LedgerEmailState[];
   backfillSeed: BackfillOrderSeed | null;
   reviewRequest: LedgerEmailState | null;
@@ -154,7 +160,7 @@ export interface ReviewDataStore {
    * Distinct order ids with a shipment, backfill seed or in-flight review_request inside the
    * lookback window, oldest first, excluding orders whose review lifecycle is complete.
    */
-  listCandidateOrders(sinceDate: Date): Promise<LedgerOrderCandidate[]>;
+  listCandidateOrders(sinceDate: Date, futureOnly?: Date): Promise<LedgerOrderCandidate[]>;
   /** When live review sending was first enabled, or null if it never has been. */
   getReviewSendingEnabledAt(): Promise<Date | null>;
   /** Records the first enable time (insert-if-absent) and returns the stored value. */
@@ -296,7 +302,7 @@ function extractRecipientFromSnapshots(
       if (typeof s.emailHash === "string" && s.emailHash) emailHash ??= s.emailHash;
       if (typeof s.firstName === "string" && s.firstName) firstName ??= s.firstName;
       if (typeof s.defaultDisplayName === "string" && s.defaultDisplayName) explicitDisplay ??= s.defaultDisplayName;
-    } else if (kind === "order_confirmation") {
+    } else if (kind === "order_confirmation" || kind === "order_observation") {
       const s = snapshot as Partial<OrderSnapshot>;
       email ??= normalizeCustomerEmail(s.email);
       if (typeof s.firstName === "string" && s.firstName) firstName ??= s.firstName;
@@ -508,11 +514,12 @@ export function prismaReviewDataStore(
       return { allowed, remaining: Math.max(0, maxCount - updated.count), retryAfterSec };
     },
 
-    async listCandidateOrders(sinceDate) {
+    async listCandidateOrders(sinceDate, futureOnly) {
       // Distinct order ids, oldest trigger first, skipping orders whose review lifecycle is
       // finished (request skipped, or reminder sent/skipped/sent_unconfirmed). Completed orders
       // can therefore never crowd newly due orders out of the capped scan. created_at is a UTC
       // TIMESTAMP(3), so the bound is converted explicitly instead of relying on session TimeZone.
+      const futureCutoff = (futureOnly ?? sinceDate).toISOString();
       const triggerRows = await prisma.$queryRaw<{ order_id: string }[]>`
         SELECT t."order_id"
         FROM "supplements_transactional_emails" t
@@ -520,9 +527,16 @@ export function prismaReviewDataStore(
           AND t."created_at" >= (${sinceDate.toISOString()}::timestamptz AT TIME ZONE 'UTC')
           AND (
             (t."kind" = 'shipping_confirmation' AND t."status" IN ('sent', 'sent_unconfirmed'))
+            OR (t."kind" = 'fulfillment_observation' AND t."status" = 'observed')
             OR t."kind" = 'review_backfill'
             OR (t."kind" = 'review_request' AND t."status" IN ('sent', 'sent_unconfirmed', 'failed', 'sending'))
           )
+          AND (${!futureOnly} OR EXISTS (
+            SELECT 1 FROM "supplements_transactional_emails" observed
+            WHERE observed."order_id" = t."order_id" AND observed."kind" = 'order_observation'
+              AND observed."status" = 'observed'
+              AND observed."created_at" >= (${futureCutoff}::timestamptz AT TIME ZONE 'UTC')
+          ))
           AND NOT EXISTS (
             SELECT 1
             FROM "supplements_transactional_emails" done
@@ -708,6 +722,14 @@ export function groupLedgerCandidates(orderIds: string[], entries: RawLedgerEntr
   for (const row of entries) {
     const bucket = byOrder.get(row.orderId);
     if (!bucket) continue;
+    if (row.kind === "order_observation" && (row.status as string) === "observed") {
+      bucket.orderObservation = { snapshot: row.snapshot };
+      continue;
+    }
+    if (row.kind === "fulfillment_observation") {
+      (bucket.observedShipments ??= []).push({ status: row.status as unknown as ObservedShipmentState["status"], snapshot: row.snapshot });
+      continue;
+    }
     const state: LedgerEmailState = {
       status: row.status,
       lastError: row.lastError,

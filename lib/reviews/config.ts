@@ -1,3 +1,4 @@
+import { observationCutoff } from "../orders/webhooks/observation";
 import { createHash } from "node:crypto";
 import { CANONICAL_ORIGIN } from "../seo";
 import { DEFAULT_SUPPORT_EMAIL, safeHttpsUrl } from "../orders/emails/format";
@@ -64,6 +65,7 @@ export const REVIEW_ENABLED_AT_MAX_LEAD_MS = 7 * 24 * 60 * 60 * 1000;
  * Null before the first live run (nothing has been enabled yet).
  */
 export function reviewBacklogCutoff(firstLiveRunAt: Date | null, env: Env = process.env): Date | null {
+  if (env.SUPPLEMENTS_ORDER_WEBHOOK_MODE === "observe") return observationCutoff(env);
   if (!firstLiveRunAt) return null;
   const markerMs = firstLiveRunAt.getTime();
   const raw = env.REVIEW_REQUESTS_ENABLED_AT?.trim();

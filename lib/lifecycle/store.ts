@@ -10,7 +10,7 @@ export interface Preference {
   selection: Selection | null; due_at: Date | null;
 }
 export interface LifecycleStore {
-  scanOrders(since: Date): Promise<string[]>;
+  scanOrders(since: Date, futureCutoff?: Date): Promise<string[]>;
   advanceScan(last: string): Promise<void>;
   ensure(delivery: VerifiedDelivery, emailHash: string): Promise<Preference>;
   get(id: string): Promise<Preference | null>;
@@ -22,11 +22,21 @@ export interface LifecycleStore {
 }
 export function prismaLifecycleStore(db: PrismaClient): LifecycleStore {
   return {
-    async scanOrders(since) {
-      const rows = await db.$queryRaw<{ order_id: string }[]>`SELECT DISTINCT order_id FROM supplements_transactional_emails
-        WHERE kind = 'order_confirmation' AND created_at >= ${since} AND order_id IS NOT NULL
-        AND order_id > COALESCE((SELECT after_id FROM supplements_lifecycle_scan WHERE id = 'usage'), '')
-        ORDER BY order_id LIMIT 25`;
+    async scanOrders(since, futureCutoff) {
+      const cutoff = (futureCutoff ?? since).toISOString();
+      const rows = await db.$queryRaw<{ order_id: string }[]>`SELECT DISTINCT o.order_id FROM supplements_transactional_emails o
+        WHERE o.order_id IS NOT NULL AND (
+          (o.kind = 'order_observation' AND o.status = 'observed'
+            AND o.created_at >= (${cutoff}::timestamptz AT TIME ZONE 'UTC')
+            AND (o.created_at >= (${since.toISOString()}::timestamptz AT TIME ZONE 'UTC') OR EXISTS (
+              SELECT 1 FROM supplements_transactional_emails f WHERE f.order_id = o.order_id
+                AND f.kind = 'fulfillment_observation' AND f.status = 'observed'
+                AND f.updated_at >= (${since.toISOString()}::timestamptz AT TIME ZONE 'UTC')
+            )))
+          OR (${!futureCutoff} AND o.kind = 'order_confirmation' AND o.created_at >= (${since.toISOString()}::timestamptz AT TIME ZONE 'UTC'))
+        )
+        AND o.order_id > COALESCE((SELECT after_id FROM supplements_lifecycle_scan WHERE id = 'usage'), '')
+        ORDER BY o.order_id LIMIT 25`;
       return rows.map(r => r.order_id);
     },
     async advanceScan(last) {

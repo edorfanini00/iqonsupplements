@@ -1,0 +1,65 @@
+[
+  {
+    "original": "/Users/edorfanini/.hermes/workspace/iqondaily-growth-program/email-premium-redesign/three-family-comparison.png",
+    "candidate": "docs/lifecycle-email-release-candidate/screenshots/three-family-comparison.png",
+    "original_sha256": "49cc1c41fbf0673589338405582e283752af6953d821fbbbe9a3cedeb3db3869",
+    "candidate_sha256": "49cc1c41fbf0673589338405582e283752af6953d821fbbbe9a3cedeb3db3869",
+    "match": true
+  },
+  {
+    "original": "/Users/edorfanini/.hermes/workspace/iqondaily-growth-program/email-premium-redesign/screenshots/review-request-single-mobile-390-light.png",
+    "candidate": "docs/lifecycle-email-release-candidate/screenshots/review-request-single-mobile-390-light.png",
+    "original_sha256": "cd5634a0a7cbde51fc8bdda5adeb10376dcd32891689f489ab3badadd4584421",
+    "candidate_sha256": "cd5634a0a7cbde51fc8bdda5adeb10376dcd32891689f489ab3badadd4584421",
+    "match": true
+  },
+  {
+    "original": "/Users/edorfanini/.hermes/workspace/iqondaily-growth-program/email-premium-redesign/screenshots/usage-skincare-mobile-390-light.png",
+    "candidate": "docs/lifecycle-email-release-candidate/screenshots/usage-skincare-mobile-390-light.png",
+    "original_sha256": "78c8a986175255fa8c22b156450eb6619308eb6ec280f64a75e978268f3b045a",
+    "candidate_sha256": "78c8a986175255fa8c22b156450eb6619308eb6ec280f64a75e978268f3b045a",
+    "match": true
+  },
+  {
+    "original": "/Users/edorfanini/.hermes/workspace/iqondaily-growth-program/email-premium-redesign/screenshots/reminder-mobile-390-light.png",
+    "candidate": "docs/lifecycle-email-release-candidate/screenshots/reminder-mobile-390-light.png",
+    "original_sha256": "2afa4ee97ceb76b270c004461be9bf8eae859711824afcee9cd2ac48fa106197",
+    "candidate_sha256": "2afa4ee97ceb76b270c004461be9bf8eae859711824afcee9cd2ac48fa106197",
+    "match": true
+  },
+  {
+    "original": "/Users/edorfanini/.hermes/workspace/iqondaily-growth-program/email-premium-redesign/screenshots/review-request-single-desktop1280-light.png",
+    "candidate": "docs/lifecycle-email-release-candidate/screenshots/review-request-single-desktop1280-light.png",
+    "original_sha256": "0f6b750bdfbf17ac0099fc2dcd8bc1ec6251a90e8429883cd8aa40a6bf4f25cb",
+    "candidate_sha256": "0f6b750bdfbf17ac0099fc2dcd8bc1ec6251a90e8429883cd8aa40a6bf4f25cb",
+    "match": true
+  },
+  {
+    "original": "/Users/edorfanini/.hermes/workspace/iqondaily-growth-program/email-premium-redesign/private-boundary-phase1/review-A/REPORT.md",
+    "candidate": "docs/lifecycle-email-release-candidate/reviews/privacy-A.md",
+    "original_sha256": "df5146ca287aace27aa08f6b131fe489876e7c5409db72501061a17faf7f6c15",
+    "candidate_sha256": "df5146ca287aace27aa08f6b131fe489876e7c5409db72501061a17faf7f6c15",
+    "match": true
+  },
+  {
+    "original": "/Users/edorfanini/.hermes/workspace/iqondaily-growth-program/email-premium-redesign/private-boundary-phase1/review-B/REPORT.md",
+    "candidate": "docs/lifecycle-email-release-candidate/reviews/privacy-B.md",
+    "original_sha256": "61d029dac1dc3aaaf4e84b4e3b7d98512c8df7af250e85fc2b32cd4edbb45a7d",
+    "candidate_sha256": "61d029dac1dc3aaaf4e84b4e3b7d98512c8df7af250e85fc2b32cd4edbb45a7d",
+    "match": true
+  },
+  {
+    "original": "/Users/edorfanini/.hermes/workspace/iqondaily-growth-program/email-premium-redesign/private-boundary-phase1/uncertainty-fix/review-A/REPORT.md",
+    "candidate": "docs/lifecycle-email-release-candidate/reviews/uncertainty-A.md",
+    "original_sha256": "d04a92cb32fc5d8675637fe9cf972cc099aa77a2df2ca6af7aab697b12790284",
+    "candidate_sha256": "d04a92cb32fc5d8675637fe9cf972cc099aa77a2df2ca6af7aab697b12790284",
+    "match": true
+  },
+  {
+    "original": "/Users/edorfanini/.hermes/workspace/iqondaily-growth-program/email-premium-redesign/private-boundary-phase1/uncertainty-fix/review-B/REPORT.md",
+    "candidate": "docs/lifecycle-email-release-candidate/reviews/uncertainty-B.md",
+    "original_sha256": "de25c82b183c27234ecf23d96040f41ca14804d390d74cd24db02f0e31f2f360",
+    "candidate_sha256": "de25c82b183c27234ecf23d96040f41ca14804d390d74cd24db02f0e31f2f360",
+    "match": true
+  }
+]

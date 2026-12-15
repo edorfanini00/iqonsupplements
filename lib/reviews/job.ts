@@ -1,5 +1,6 @@
+import { observationCutoff } from "../orders/webhooks/observation";
 import { timingSafeEqual } from "node:crypto";
-import { maskEmail } from "../orders/emails/format";
+import { reviewTelemetry, safeSenderError } from "./telemetry";
 import { resolveLineItemImages, type StorefrontImageLookup } from "../orders/emails/images";
 import type { EmailBrandConfig } from "../orders/emails/types";
 import type { EmailSender, SendOutcome } from "../orders/webhooks/sender";
@@ -144,7 +145,7 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   const maxSends = deps.maxSendsPerRun ?? 50;
   const staleAfterMs = deps.staleClaimMs ?? DEFAULT_JOB_STALE_CLAIM_MS;
   const sendTimeoutMs = deps.sendTimeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
-  const log = deps.log ?? ((e) => console.info("[review-requests]", JSON.stringify(e)));
+  const log = reviewTelemetry(deps.log);
   const elapsedClock = deps.elapsedClock ?? Date.now;
   const startedAtMs = elapsedClock();
   const sendBudgetMs = deps.sendBudgetMs ?? DEFAULT_SEND_BUDGET_MS;
@@ -167,6 +168,10 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
     }
   }
 
+  const futureCutoff = deps.env.SUPPLEMENTS_ORDER_WEBHOOK_MODE === "observe" ? observationCutoff(deps.env) : null;
+  if (deps.env.SUPPLEMENTS_ORDER_WEBHOOK_MODE === "observe" && (!futureCutoff || futureCutoff > currentNow)) {
+    return { status: 503, body: { ok: false, error: "Review job is not configured", reason: "missing_observation_cutoff" } };
+  }
   const candidateCutoff = new Date(currentNow.getTime() - maxAgeDays * DAY_MS);
   const renewalCutoff = new Date(currentNow.getTime() - schedule.renewalCooldownDays * DAY_MS);
 
@@ -181,7 +186,7 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   const backlogCutoff = reviewBacklogCutoff(firstLiveRunAt, deps.env);
 
   const [unorderedCandidates, initialRecentRequests] = await Promise.all([
-    deps.reviewStore.listCandidateOrders(candidateCutoff),
+    deps.reviewStore.listCandidateOrders(candidateCutoff, futureCutoff ?? undefined),
     deps.reviewStore.listRecentReviewRequests(renewalCutoff),
   ]);
 
@@ -226,8 +231,8 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
     try {
       liveStatuses = await deps.orderStatusLookup(needsLiveCheckIds);
       liveLookupPerformed = true;
-    } catch (error) {
-      const msg = error instanceof Error ? error.message.slice(0, 160) : "unknown_error";
+    } catch {
+      const msg = "shopify_lookup_failed";
       log({ event: "shopify_order_status_lookup_failed", enabled, error: msg });
       if (enabled) liveStatusUnavailable = "shopify_lookup_failed";
     }
@@ -247,7 +252,8 @@ export async function runReviewRequestsJob(deps: ReviewRequestsJobDeps): Promise
   for (const candidate of candidates) {
     // Extract emailHash for suppression pre-check.
     const orderEmail = normalizeCustomerEmail(
-      (candidate.orderConfirmation?.snapshot as { email?: string } | null)?.email ??
+      (candidate.orderObservation?.snapshot as { email?: string } | null)?.email ??
+        (candidate.orderConfirmation?.snapshot as { email?: string } | null)?.email ??
         ((candidate.shipments[0]?.snapshot as { shipment?: { email?: string } } | null)?.shipment?.email) ??
         candidate.backfillSeed?.email ??
         (candidate.reviewRequest?.snapshot as { email?: string } | null)?.email ??
@@ -509,6 +515,12 @@ async function dispatchReviewEmail(input: {
     return "claim_busy";
   }
 
+  // Persistence/response failure is not evidence that the provider rejected a send.
+  // Keep prior uncertainty (and conflict classification) even if a pre-send check fails.
+  let sendUncertain = claim.sendUncertain;
+  let persistenceError = claim.previousError === IDEMPOTENT_CONFLICT
+    ? IDEMPOTENT_CONFLICT
+    : "review_persistence_failed";
   try {
     // Revalidate opt-out and review state AFTER acquiring the atomic claim, immediately before sending.
     if (await reviewStore.isSuppressed({ orderId, emailHash: input.emailHash })) {
@@ -533,6 +545,7 @@ async function dispatchReviewEmail(input: {
       kind === "review_request" ? `review-request/${orderId}` : `review-reminder/${orderId}`;
 
     let outcome: SendOutcome;
+    sendUncertain = true;
     try {
       outcome = await sender.send(
         {
@@ -547,25 +560,34 @@ async function dispatchReviewEmail(input: {
         },
         input.sendTimeoutMs,
       );
-    } catch (error) {
-      const msg = error instanceof Error ? error.message.slice(0, 160) : "send_exception";
+    } catch {
+      const msg = "send_exception";
       outcome = { ok: false, retryable: true, uncertain: true, error: msg };
     }
 
+    if (!outcome.ok) outcome = { ...outcome, error: safeSenderError(outcome.error) };
+
     if (!outcome.ok && outcome.idempotentConflict) {
-      const accepted = claim.sendUncertain && claim.previousError !== IDEMPOTENT_CONFLICT;
-      log({ event: "resend_idempotent_conflict", kind, orderId, treatedAs: accepted ? "sent" : "uncertain" });
-      if (accepted) outcome = { ok: true, id: null, duplicate: true };
+      // A conflict is not a positive provider acceptance response. Prior uncertainty
+      // and lastError cannot prove acceptance: outcome writes may have been lost,
+      // or a later rejection may have replaced the original conflict marker.
+      // Retain the bounded replay/expiry path; only an actual ok response marks sent
+      // (provider acceptance, not proof of delivery to the recipient).
+      log({ event: "resend_idempotent_conflict", kind, orderId, treatedAs: "uncertain" });
     }
+
+    // Accepted and ambiguous outcomes must stay protected if any ledger write fails.
+    // Only a definite rejection can establish that this attempt was not accepted.
+    sendUncertain = claim.sendUncertain || outcome.ok || outcome.uncertain;
+    persistenceError = !outcome.ok && outcome.idempotentConflict
+      ? IDEMPOTENT_CONFLICT
+      : "review_persistence_failed";
 
     if (outcome.ok) {
       await emailStore.markSent(kind, orderId, claim.token, outcome.id);
       log({
         event: "sent",
         kind,
-        orderId,
-        to: maskEmail(input.email),
-        messageId: outcome.id,
         attempt: claim.attempts,
         duplicateAtResend: outcome.duplicate === true,
       });
@@ -598,8 +620,10 @@ async function dispatchReviewEmail(input: {
     });
     return "failed";
   } catch (error) {
-    const msg = error instanceof Error ? error.message.slice(0, 160) : "unexpected_error";
-    await emailStore.markFailed(kind, orderId, claim.token, msg, false).catch(() => {});
+    // markFailed only updates our still-sending claim: a committed markSent remains
+    // terminal even if its response was lost. If this fallback also fails, the
+    // stale sending claim uses the store's same bounded replay/expiry protection.
+    await emailStore.markFailed(kind, orderId, claim.token, persistenceError, sendUncertain).catch(() => {});
     throw error;
   }
 }

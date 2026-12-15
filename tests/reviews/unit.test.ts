@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import type { Product } from "../../lib/catalog";
 import { productJsonLd } from "../../lib/seo";
-import { DAY_MS, formatDefaultDisplayName, hashEmailForSuppression } from "../../lib/reviews/config";
+import { DAY_MS, hashEmailForSuppression } from "../../lib/reviews/config";
 import { runReviewBackfill } from "../../lib/reviews/backfill";
 import {
   computeRequiredDelayDays,
+  evaluateReviewReminderEligibility,
   evaluateReviewRequestEligibility,
 } from "../../lib/reviews/eligibility";
 import { runReviewRequestsJob, verifyCronAuthorization } from "../../lib/reviews/job";
@@ -23,20 +23,12 @@ import {
   type OrderStatusLookup,
 } from "../../lib/reviews/shopify-orders";
 import {
-  BACKLOG_SKIP_REASON,
   groupLedgerCandidates,
   ordersHandledWithoutBackfill,
   isObjectiveRejectionReason,
-  type BackfillOrderSeed,
-  type ModerationRejectionReason,
+  type LedgerOrderCandidate,
   type RawLedgerEntry,
   type RecentReviewRequestRecord,
-  type ReviewDataStore,
-  type ReviewEmailLedgerSnapshot,
-  type ReviewStatus,
-  type StoredProductReview,
-  type UpsertReviewInput,
-  type UpsertReviewResult,
 } from "../../lib/reviews/store";
 import { handleReviewSubmit } from "../../lib/reviews/submit";
 import {
@@ -46,424 +38,15 @@ import {
   verifyUnsubscribeToken,
 } from "../../lib/reviews/token";
 import { handleUnsubscribePost } from "../../lib/reviews/unsubscribe";
-import { readFileSync } from "node:fs";
+import { confirmationFixture } from "./confirmation-store";
 import { FakeSender, MemoryStore } from "../orders/memory";
 
 const TOKEN_SECRET = "unit-test-review-token-secret-high-entropy-2026";
 const CRON_SECRET = "unit-test-cron-secret-value-123456";
 
-/** In-memory ReviewDataStore connected directly to `MemoryStore` ledger rows. */
-class MemoryReviewDataStore implements ReviewDataStore {
-  reviews = new Map<string, StoredProductReview>();
-  suppressions = new Set<string>();
-  rateLimits = new Map<string, { count: number; expiresAt: number }>();
-  backfills = new Map<string, { seed: BackfillOrderSeed; createdAt: number }>();
-  /** First live-run marker (mirrors the `review_requests_enabled` ledger row). */
-  sendingEnabledAt: Date | null = null;
-  /** Records each listCandidateOrders call result order for assertions. */
-  lastCandidateOrderIds: string[] = [];
+import { MemoryReviewDataStore, paidLookup, seedShippedOrder } from "./memory";
 
-  constructor(
-    public emailStore: MemoryStore,
-    public clock: () => number = Date.now,
-  ) {}
-
-  async upsertReview(input: UpsertReviewInput): Promise<UpsertReviewResult> {
-    const now = new Date(this.clock());
-    const existing = [...this.reviews.values()].find(
-      (r) => r.orderId === input.orderId && r.productId === input.productId,
-    );
-    if (existing) {
-      if (existing.status === "rejected" && existing.moderatedAt !== null) {
-        return { outcome: "locked_rejected", review: existing };
-      }
-      if (
-        existing.rating === input.rating &&
-        existing.title === input.title &&
-        existing.body === input.body &&
-        existing.displayName === input.displayName
-      ) {
-        return { outcome: "unchanged", review: existing };
-      }
-      const updated: StoredProductReview = {
-        ...existing,
-        rating: input.rating,
-        title: input.title,
-        body: input.body,
-        displayName: input.displayName,
-        status: input.status,
-        moderationFlags: input.moderationFlags,
-        rejectionReason: null,
-        moderatedAt: null,
-        publishedAt: input.status === "published" ? existing.publishedAt ?? now : null,
-        updatedAt: now,
-      };
-      this.reviews.set(updated.id, updated);
-      return { outcome: "updated", review: updated };
-    }
-    const created: StoredProductReview = {
-      id: randomUUID(),
-      orderId: input.orderId,
-      productId: input.productId,
-      rating: input.rating,
-      title: input.title,
-      body: input.body,
-      displayName: input.displayName,
-      verifiedPurchase: true,
-      status: input.status,
-      moderationFlags: input.moderationFlags,
-      rejectionReason: null,
-      publishedAt: input.status === "published" ? now : null,
-      moderatedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    };
-    this.reviews.set(created.id, created);
-    return { outcome: "created", review: created };
-  }
-
-  async listReviewsForOrder(orderId: string): Promise<StoredProductReview[]> {
-    return [...this.reviews.values()].filter((r) => r.orderId === orderId);
-  }
-
-  async hasAnyReviewForOrder(orderId: string): Promise<boolean> {
-    return [...this.reviews.values()].some((r) => r.orderId === orderId);
-  }
-
-  async listPublishedReviews(opts: { productId?: string; productIds?: string[]; limit?: number } = {}) {
-    return [...this.reviews.values()]
-      .filter((r) => {
-        if (r.status !== "published") return false;
-        if (opts.productId && r.productId !== opts.productId) return false;
-        if (opts.productIds && !opts.productIds.includes(r.productId)) return false;
-        return true;
-      })
-      .slice(0, opts.limit ?? 200);
-  }
-
-  async listModerationQueue(opts: { status?: ReviewStatus; limit?: number } = {}) {
-    return [...this.reviews.values()]
-      .filter((r) => !opts.status || r.status === opts.status)
-      .slice(0, opts.limit ?? 200);
-  }
-
-  async approveReview(id: string) {
-    const r = this.reviews.get(id);
-    if (!r) return null;
-    const now = new Date(this.clock());
-    const updated: StoredProductReview = {
-      ...r,
-      status: "published",
-      rejectionReason: null,
-      publishedAt: r.publishedAt ?? now,
-      moderatedAt: now,
-      updatedAt: now,
-    };
-    this.reviews.set(id, updated);
-    return updated;
-  }
-
-  async rejectReview(id: string, reason: ModerationRejectionReason) {
-    const r = this.reviews.get(id);
-    if (!r) return null;
-    const now = new Date(this.clock());
-    const updated: StoredProductReview = {
-      ...r,
-      status: "rejected",
-      rejectionReason: reason,
-      publishedAt: null,
-      moderatedAt: now,
-      updatedAt: now,
-    };
-    this.reviews.set(id, updated);
-    return updated;
-  }
-
-  async suppressReviewEmails({ orderId, emailHash }: { orderId: string; emailHash?: string | null }) {
-    this.suppressions.add(`order:${orderId}`);
-    if (emailHash) this.suppressions.add(`email:${emailHash}`);
-  }
-
-  async isSuppressed({ orderId, emailHash }: { orderId: string; emailHash?: string | null }) {
-    return (
-      this.suppressions.has(`order:${orderId}`) ||
-      Boolean(emailHash && this.suppressions.has(`email:${emailHash}`))
-    );
-  }
-
-  async checkRateLimit(key: string, maxCount: number, windowMs: number) {
-    const now = this.clock();
-    const cur = this.rateLimits.get(key);
-    if (!cur || cur.expiresAt <= now) {
-      this.rateLimits.set(key, { count: 1, expiresAt: now + windowMs });
-      return { allowed: true, remaining: maxCount - 1, retryAfterSec: 0 };
-    }
-    cur.count += 1;
-    const allowed = cur.count <= maxCount;
-    return {
-      allowed,
-      remaining: Math.max(0, maxCount - cur.count),
-      retryAfterSec: allowed ? 0 : Math.ceil((cur.expiresAt - now) / 1000),
-    };
-  }
-
-  private rawLedgerEntries(): RawLedgerEntry[] {
-    const list: RawLedgerEntry[] = [];
-    for (const row of this.emailStore.rows.values()) {
-      list.push({
-        kind: row.kind,
-        orderId: row.orderId,
-        status: row.status,
-        lastError: row.lastError,
-        sentAt: row.status === "sent" ? new Date((row as { sentAt?: number }).sentAt ?? row.claimedAt) : null,
-        createdAt: new Date(row.createdAt),
-        updatedAt: new Date(row.claimedAt),
-        sendUncertain: row.sendUncertain,
-        snapshot: row.snapshot,
-      });
-    }
-    for (const [orderId, b] of this.backfills.entries()) {
-      list.push({
-        kind: "review_backfill",
-        orderId,
-        status: "skipped",
-        lastError: "backfill_seed",
-        sentAt: null,
-        createdAt: new Date(b.createdAt),
-        updatedAt: new Date(b.createdAt),
-        sendUncertain: false,
-        snapshot: b.seed,
-      });
-    }
-    return list;
-  }
-
-  /** Mirrors the Postgres query: distinct ids, oldest trigger first, completed lifecycles excluded. */
-  async listCandidateOrders(sinceDate: Date) {
-    const entries = this.rawLedgerEntries();
-    const completed = new Set(
-      entries
-        .filter(
-          (e) =>
-            (e.kind === "review_request" && e.status === "skipped") ||
-            (e.kind === "review_reminder" && ["sent", "skipped", "sent_unconfirmed"].includes(e.status)),
-        )
-        .map((e) => e.orderId),
-    );
-    const firstTrigger = new Map<string, number>();
-    for (const e of entries) {
-      if (!e.orderId || completed.has(e.orderId) || e.createdAt.getTime() < sinceDate.getTime()) continue;
-      const trigger =
-        (e.kind === "shipping_confirmation" && ["sent", "sent_unconfirmed"].includes(e.status)) ||
-        e.kind === "review_backfill" ||
-        (e.kind === "review_request" && ["sent", "sent_unconfirmed", "failed", "sending"].includes(e.status));
-      if (!trigger) continue;
-      const prev = firstTrigger.get(e.orderId);
-      if (prev === undefined || e.createdAt.getTime() < prev) firstTrigger.set(e.orderId, e.createdAt.getTime());
-    }
-    const orderIds = [...firstTrigger.entries()]
-      .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
-      .slice(0, 1000)
-      .map(([id]) => id);
-    this.lastCandidateOrderIds = orderIds;
-    return groupLedgerCandidates(orderIds, entries);
-  }
-
-  async getReviewSendingEnabledAt() {
-    return this.sendingEnabledAt;
-  }
-
-  async recordReviewSendingEnabled(at: Date) {
-    this.sendingEnabledAt ??= at;
-    return this.sendingEnabledAt;
-  }
-
-  async findOrdersInLedger(orderIds: string[], backlogCutoff: Date | null) {
-    return ordersHandledWithoutBackfill(
-      this.rawLedgerEntries().filter((e) => orderIds.includes(e.orderId)),
-      backlogCutoff,
-    );
-  }
-
-  async listRecentReviewRequests(sinceDate: Date): Promise<RecentReviewRequestRecord[]> {
-    const out: RecentReviewRequestRecord[] = [];
-    for (const row of this.emailStore.rows.values()) {
-      if (row.kind !== "review_request") continue;
-      if (!["sent", "sending", "sent_unconfirmed"].includes(row.status)) continue;
-      if (row.createdAt < sinceDate.getTime()) continue;
-      const snap = (row.snapshot ?? {}) as Partial<ReviewEmailLedgerSnapshot>;
-      out.push({
-        orderId: row.orderId,
-        emailHash: snap.emailHash ?? null,
-        customerId: snap.customerId ?? null,
-        productIds: snap.productIds ?? [],
-        sentAt: new Date(row.claimedAt),
-        status: row.status,
-      });
-    }
-    return out;
-  }
-
-  async getOrderRecipientContext(orderId: string) {
-    const snap = this.emailStore.get("review_request", orderId)?.snapshot as Partial<ReviewEmailLedgerSnapshot> | undefined;
-    if (snap?.email) {
-      return {
-        orderId,
-        email: snap.email,
-        emailHash: snap.emailHash ?? hashEmailForSuppression(snap.email),
-        firstName: snap.firstName ?? null,
-        fullName: null,
-        defaultDisplayName: snap.defaultDisplayName ?? "",
-      };
-    }
-    const order = await this.emailStore.getOrderSnapshot(orderId);
-    if (!order) return null;
-    return {
-      orderId,
-      email: order.email,
-      emailHash: order.email ? hashEmailForSuppression(order.email) : null,
-      firstName: order.firstName,
-      fullName: order.shippingAddress?.name ?? null,
-      defaultDisplayName: formatDefaultDisplayName(order.firstName, order.shippingAddress?.name),
-    };
-  }
-
-  /** Mirrors the Prisma transaction: same per-order rule, placeholder skip removed, seed added if missing. */
-  async enqueueBackfillOrder(seed: BackfillOrderSeed, backlogCutoff: Date | null) {
-    const rows = this.rawLedgerEntries().filter((e) => e.orderId === seed.orderId);
-    if (ordersHandledWithoutBackfill(rows, backlogCutoff).has(seed.orderId)) return "already_exists";
-    const placeholder = this.emailStore.get("review_request", seed.orderId);
-    if (placeholder?.status === "skipped" && placeholder.lastError === BACKLOG_SKIP_REASON) {
-      this.emailStore.rows.delete(this.emailStore.key("review_request", seed.orderId));
-    }
-    if (!this.backfills.has(seed.orderId)) this.backfills.set(seed.orderId, { seed, createdAt: this.clock() });
-    return "enqueued";
-  }
-}
-
-/** Shopify Admin stub: every requested order is paid, not cancelled, not refunded. */
-function paidLookup(calls: string[][] = []): OrderStatusLookup {
-  return async (orderIds) => {
-    calls.push([...orderIds]);
-    return new Map(
-      orderIds.map((orderId) => [
-        orderId,
-        {
-          orderId,
-          orderName: null,
-          test: false,
-          cancelled: false,
-          financialStatus: "paid",
-          isRenewal: false,
-          lineItems: [],
-        } satisfies OrderLiveStatus,
-      ]),
-    );
-  };
-}
-
-function seedShippedOrder(
-  emailStore: MemoryStore,
-  opts: {
-    orderId: string;
-    orderName?: string;
-    email?: string | null;
-    firstName?: string | null;
-    fullName?: string | null;
-    test?: boolean;
-    isRenewal?: boolean;
-    shippedAtMs: number;
-    titles: string[];
-  },
-) {
-  const lines = opts.titles.map((title, idx) => ({
-    id: `${opts.orderId}0${idx + 1}`,
-    productId: null,
-    variantId: null,
-    title,
-    variantTitle: null,
-    quantity: 1,
-    unitPrice: "39.00",
-    lineTotal: "39.00",
-    sellingPlanName: opts.isRenewal ? "Every 30 days" : null,
-    requiresShipping: true,
-    imageUrl: null,
-  }));
-
-  emailStore.rows.set(`order_confirmation:${opts.orderId}`, {
-    kind: "order_confirmation",
-    dedupeKey: opts.orderId,
-    orderId: opts.orderId,
-    status: opts.isRenewal ? "skipped" : "sent",
-    attempts: 1,
-    claimToken: "tok",
-    claimedAt: opts.shippedAtMs - 3600_000,
-    createdAt: opts.shippedAtMs - 3600_000,
-    sendUncertain: false,
-    messageId: opts.isRenewal ? null : "msg_order",
-    lastError: opts.isRenewal ? "subscription_renewal" : null,
-    snapshot: {
-      orderId: opts.orderId,
-      orderName: opts.orderName ?? `#${opts.orderId}`,
-      email: opts.email === undefined ? "sam.morgan@example.com" : opts.email,
-      firstName: opts.firstName === undefined ? "Sam" : opts.firstName,
-      currency: "USD",
-      test: opts.test ?? false,
-      lineItems: lines,
-      subtotal: "39.00",
-      discounts: "0.00",
-      discountCodes: [],
-      shipping: "0.00",
-      tax: "0.00",
-      taxesIncluded: false,
-      total: "39.00",
-      shippingAddress: {
-        name: opts.fullName === undefined ? "Sam Morgan" : opts.fullName,
-        company: null,
-        address1: "1 Market St",
-        address2: null,
-        city: "Tampa",
-        province: "FL",
-        zip: "33602",
-        country: "US",
-      },
-      orderStatusUrl: null,
-    },
-  });
-
-  emailStore.rows.set(`shipping_confirmation:ful_${opts.orderId}`, {
-    kind: "shipping_confirmation",
-    dedupeKey: `ful_${opts.orderId}`,
-    orderId: opts.orderId,
-    status: "sent",
-    attempts: 1,
-    claimToken: "tok_ship",
-    claimedAt: opts.shippedAtMs,
-    createdAt: opts.shippedAtMs,
-    sendUncertain: false,
-    messageId: "msg_ship",
-    lastError: null,
-    snapshot: {
-      lineItems: lines.map((l) => ({ id: l.id, quantity: 1 })),
-      shipment: {
-        fulfillmentId: `ful_${opts.orderId}`,
-        orderId: opts.orderId,
-        orderName: opts.orderName ?? `#${opts.orderId}`,
-        email: opts.email === undefined ? "sam.morgan@example.com" : opts.email,
-        firstName: opts.firstName === undefined ? "Sam" : opts.firstName,
-        carrier: "UPS",
-        trackingNumber: "1Z999AA10123456784",
-        trackingUrl: null,
-        lineItems: lines,
-        shippingAddress: null,
-        moreToFollow: false,
-        orderStatusUrl: null,
-      },
-    },
-  });
-}
-
-test("token signing, verification, expiry, tamper resistance, purpose separation, and zero PII in URL", () => {
+test("token signing, verification, expiry, tamper resistance, purpose separation, and omitted email/name in readable URL payload", () => {
   const t0 = Date.UTC(2026, 11, 13, 12, 0, 0);
   const token = signReviewToken(
     { orderId: "6123456789012", productIds: ["creatine-monohydrate", "hydra-c-ferulic-serum"], issuedAtMs: t0 },
@@ -1525,22 +1108,18 @@ test("A-N8: unsubscribe body read is bounded (oversized body rejected without su
   assert.equal(await reviewStore.isSuppressed({ orderId: "7101" }), true);
 });
 
-test("A-N2/A-N3: unsubscribe GET never mutates; review pages keep the token away from Meta and referrers", async () => {
-  const page = readFileSync(new URL("../../app/review/unsubscribe/[token]/page.tsx", import.meta.url), "utf8");
-  assert.doesNotMatch(page, /suppressReviewEmails|prismaReviewDataStore/);
-  const client = readFileSync(new URL("../../app/review/unsubscribe/[token]/unsubscribe-client.tsx", import.meta.url), "utf8");
-  assert.match(client, /<form method="post" action="\/api\/reviews\/unsubscribe"/);
-  // No automatic POST on mount: the only fetch is inside the submit handler.
-  assert.doesNotMatch(client, /useEffect\(\(\) => \{[^}]*postUnsubscribe/);
-  for (const file of ["../../app/review/[token]/review-form.tsx", "../../app/review/unsubscribe/[token]/unsubscribe-client.tsx"]) {
-    assert.match(readFileSync(new URL(file, import.meta.url), "utf8"), /stripReviewTokenFromUrl\(\)/);
+test("A-N2/A-N3: private GET documents never mutate and have private headers", async () => {
+  const { reviewPage, unsubscribePage } = await import("../../lib/reviews/private-pages");
+  const t=Date.UTC(2026,11,15); const emailStore=new MemoryStore(()=>t); const store=new MemoryReviewDataStore(emailStore,()=>t);
+  const review=signReviewToken({orderId:"7101",productIds:["nmn"],issuedAtMs:t},TOKEN_SECRET);
+  const unsub=signUnsubscribeToken({orderId:"7101",issuedAtMs:t},TOKEN_SECRET);
+  const before=JSON.stringify({rows:[...emailStore.rows],reviews:[...store.reviews],suppressions:[...store.suppressions],limits:[...store.rateLimits]});
+  for(const response of [await reviewPage(review,new URLSearchParams(),{env:{REVIEW_TOKEN_SECRET:TOKEN_SECRET},store:()=>store,now:t}),unsubscribePage(unsub,{env:{REVIEW_TOKEN_SECRET:TOKEN_SECRET},now:t})]) {
+    assert.equal(response.headers.get("cache-control"),"private, no-store, max-age=0");
+    assert.equal(response.headers.get("referrer-policy"),"no-referrer");
+    const html=await response.text(); assert.doesNotMatch(html,/__next|Shopify|googletag|facebook|<script[^>]+https:/);
   }
-  const { default: nextConfig } = await import("../../next.config");
-  const rules = (await nextConfig.headers!()) as { source: string; headers: { key: string; value: string }[] }[];
-  for (const source of ["/review", "/review/:path*"]) {
-    const rule = rules.find((r) => r.source === source && r.headers.some((h) => h.key === "Referrer-Policy"));
-    assert.equal(rule?.headers.find((h) => h.key === "Referrer-Policy")?.value, "no-referrer", source);
-  }
+  assert.equal(JSON.stringify({rows:[...emailStore.rows],reviews:[...store.reviews],suppressions:[...store.suppressions],limits:[...store.rateLimits]}),before);
 });
 
 test("A-N9: rating must be a number or numeric string (boolean true is not a 1-star rating)", () => {
@@ -1844,4 +1423,599 @@ test("B-NB2: backfill resolves a shipped line by its Shopify product handle when
   const report = await runReviewBackfill({ dryRun: false, now: new Date(T), reviewStore, fetchHistoricalOrders: async () => [order!] });
   assert.equal(report.ineligibleByReason.no_eligible_products, undefined);
   assert.equal(report.enqueued, 1);
+});
+
+// Delivery-state regressions use fake providers and an in-memory ledger only.
+const DELIVERY_ORDER = "99988001";
+const deliveryTimeout = { ok: false as const, retryable: true, uncertain: true, error: "resend_timeout" };
+const deliveryRejected = { ok: false as const, retryable: true, uncertain: false, error: "resend_rate_limit_exceeded" };
+const deliveryConflict = { ok: false as const, retryable: true, uncertain: true, error: "resend_invalid_idempotent_request", idempotentConflict: true };
+
+async function deliveryFixture(kind: "review_request" | "review_reminder" = "review_request") {
+  let now = Date.UTC(2026, 11, 15);
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  reviewStore.sendingEnabledAt = new Date(now - 30 * DAY_MS);
+  seedShippedOrder(emailStore, { orderId: DELIVERY_ORDER, email: "synthetic@customer.test", shippedAtMs: now - 20 * DAY_MS, titles: ["NMN"] });
+  const sender = new FakeSender();
+  const deps = { now: () => new Date(now), emailStore, reviewStore, sender,
+    env: { REVIEW_REQUESTS_ENABLED: "true", REVIEW_TOKEN_SECRET: TOKEN_SECRET },
+    imageLookup: null, orderStatusLookup: paidLookup(), log: () => {} };
+  if (kind === "review_reminder") {
+    await runReviewRequestsJob(deps);
+    now += 8 * DAY_MS;
+    sender.attempts.length = 0;
+    sender.sent.length = 0;
+  }
+  return { deps, emailStore, reviewStore, sender, advance: (ms: number) => { now += ms; },
+    row: () => emailStore.get(kind, DELIVERY_ORDER)! };
+}
+
+for (const kind of ["review_request", "review_reminder"] as const) {
+  for (const fallback of ["commits", "throws_before", "throws_after"] as const) {
+    test(`delivery uncertainty: ${kind} accepted, markSent lost, fallback ${fallback}, no resend at 48h`, async () => {
+      const f = await deliveryFixture(kind);
+      f.emailStore.failMarkSent = 1;
+      const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+      f.emailStore.markFailed = async (...args) => {
+        if (fallback !== "throws_before") await markFailed(...args);
+        if (fallback !== "commits") throw new Error("synthetic fallback response lost");
+      };
+      await assert.rejects(runReviewRequestsJob(f.deps), /connection reset/);
+      assert.equal(f.sender.attempts.length, 1);
+      assert.equal(f.row().status, fallback === "throws_before" ? "sending" : "failed");
+      if (fallback !== "throws_before") assert.equal(f.row().sendUncertain, true);
+      f.advance(2 * DAY_MS);
+      await runReviewRequestsJob(f.deps);
+      assert.equal(f.sender.attempts.length, 1, "no send after provider key expiration");
+      assert.equal(f.row().status, "sent_unconfirmed");
+      assert.equal(f.row().sendUncertain, true);
+    });
+  }
+
+  test(`delivery uncertainty: ${kind} markSent commits then throws; response fails but sent is terminal`, async () => {
+    const f = await deliveryFixture(kind);
+    const markSent = f.emailStore.markSent.bind(f.emailStore);
+    f.emailStore.markSent = async (...args) => { await markSent(...args); throw new Error("synthetic response lost"); };
+    await assert.rejects(runReviewRequestsJob(f.deps), /synthetic response lost/);
+    assert.equal(f.row().status, "sent");
+    assert.equal(f.row().messageId, "msg_1");
+    assert.equal(f.row().lastError, null);
+    f.advance(2 * DAY_MS);
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.sender.attempts.length, 1);
+    assert.equal(f.row().status, "sent");
+  });
+
+  test(`delivery uncertainty: ${kind} lost markSent replays exact body inside window`, async () => {
+    const f = await deliveryFixture(kind);
+    f.emailStore.failMarkSent = 1;
+    await assert.rejects(runReviewRequestsJob(f.deps));
+    const saved = structuredClone(f.row().snapshot);
+    f.advance(60 * 60_000); // New tokens would change the body if uncertainty were lost.
+    f.sender.script.push({ ok: true, id: "msg_1", duplicate: true });
+    await runReviewRequestsJob(f.deps);
+    assert.deepEqual(f.sender.attempts[1], f.sender.attempts[0]);
+    assert.deepEqual(f.row().snapshot, saved);
+    assert.equal(f.row().status, "sent");
+  });
+}
+
+for (const mode of ["timeout", "throw"] as const) {
+  test(`delivery uncertainty: ${mode} plus precommit markFailed failure stays uncertain`, async () => {
+    const f = await deliveryFixture();
+    if (mode === "timeout") f.sender.script.push(deliveryTimeout);
+    else f.sender.send = async message => { f.sender.attempts.push(message); throw new Error("synthetic transport failure"); };
+    const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+    let writes = 0;
+    f.emailStore.markFailed = async (...args) => { if (++writes === 1) throw new Error("synthetic write failure"); await markFailed(...args); };
+    await assert.rejects(runReviewRequestsJob(f.deps), /synthetic write failure/);
+    assert.equal(f.row().sendUncertain, true);
+    f.advance(2 * DAY_MS);
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.sender.attempts.length, 1);
+    assert.equal(f.row().status, "sent_unconfirmed");
+  });
+}
+
+test("delivery uncertainty: a definite retryable rejection stays retryable after persistence failure", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryRejected);
+  const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+  let writes = 0;
+  f.emailStore.markFailed = async (...args) => { if (++writes === 1) throw new Error("synthetic write failure"); await markFailed(...args); };
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  assert.equal(f.row().sendUncertain, false);
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 2);
+  assert.equal(f.row().status, "sent");
+});
+
+test("delivery uncertainty: a definite permanent rejection remains terminal", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push({ ok: false, retryable: false, uncertain: false, error: "resend_validation_error" });
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().status, "skipped");
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 1);
+});
+
+test("delivery uncertainty: failure before provider call remains certainly unsent", async () => {
+  const f = await deliveryFixture();
+  const isSuppressed = f.reviewStore.isSuppressed.bind(f.reviewStore);
+  let checks = 0;
+  f.reviewStore.isSuppressed = async input => { if (++checks === 2) throw new Error("synthetic pre-send failure"); return isSuppressed(input); };
+  await assert.rejects(runReviewRequestsJob(f.deps), /synthetic pre-send failure/);
+  assert.equal(f.sender.attempts.length, 0);
+  assert.equal(f.row().sendUncertain, false);
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 1);
+  assert.equal(f.row().status, "sent");
+});
+
+test("delivery uncertainty: a certain rejection on replay cannot clear prior uncertainty", async () => {
+  const f = await deliveryFixture();
+  f.emailStore.failMarkSent = 1;
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  f.advance(60 * 60_000);
+  f.sender.script.push(deliveryRejected);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().sendUncertain, true);
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 2);
+  assert.equal(f.row().status, "sent_unconfirmed");
+});
+
+for (const failedWrite of [false, true]) {
+  test(`delivery uncertainty: first/repeated conflicts do not confirm delivery, failed write=${failedWrite}`, async () => {
+    const f = await deliveryFixture();
+    f.sender.script.push(deliveryConflict, deliveryConflict);
+    if (failedWrite) {
+      const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+      let writes = 0;
+      f.emailStore.markFailed = async (...args) => { if (++writes === 1) throw new Error("synthetic write failure"); await markFailed(...args); };
+      await assert.rejects(runReviewRequestsJob(f.deps));
+    } else await runReviewRequestsJob(f.deps);
+    assert.equal(f.row().lastError, deliveryConflict.error);
+    assert.equal(f.row().sendUncertain, true);
+    f.advance(60 * 60_000);
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.row().status, "failed", "conflict alone is not confirmation");
+    assert.equal(f.row().lastError, deliveryConflict.error);
+    f.advance(2 * DAY_MS);
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.sender.attempts.length, 2);
+    assert.equal(f.row().status, "sent_unconfirmed");
+  });
+}
+
+test("delivery uncertainty: conflict after ambiguous transport is not acceptance evidence", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryTimeout, deliveryConflict);
+  await runReviewRequestsJob(f.deps);
+  f.advance(60 * 60_000);
+  const result = await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().status, "failed");
+  assert.equal(f.row().messageId, null);
+  assert.equal((result.body as { sentRequests: number }).sentRequests, 0);
+  assert.equal(f.sender.sent.length, 0);
+});
+
+test("delivery uncertainty: positive replay response survives lost markSent", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryTimeout, { ok: true, id: "accepted-replay", duplicate: true }, { ok: true, id: "accepted-replay", duplicate: true });
+  await runReviewRequestsJob(f.deps);
+  f.advance(60 * 60_000);
+  f.emailStore.failMarkSent = 1;
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  assert.equal(f.row().sendUncertain, true);
+  assert.equal(f.row().lastError, "review_persistence_failed");
+  f.advance(60 * 60_000);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().status, "sent");
+  assert.equal(f.row().messageId, "accepted-replay");
+});
+
+test("delivery uncertainty: a pre-send failure on conflict replay retains its classification", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryConflict, deliveryConflict);
+  await runReviewRequestsJob(f.deps);
+  const isSuppressed = f.reviewStore.isSuppressed.bind(f.reviewStore);
+  let checks = 0;
+  f.reviewStore.isSuppressed = async input => { if (++checks === 2) throw new Error("synthetic pre-send failure"); return isSuppressed(input); };
+  f.advance(60 * 60_000);
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  assert.equal(f.row().lastError, deliveryConflict.error);
+  assert.equal(f.sender.attempts.length, 1);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.row().status, "failed");
+  assert.equal(f.row().lastError, deliveryConflict.error);
+});
+
+test("delivery uncertainty: lost fallback leaves busy claim then replays stored body when stale", async () => {
+  const f = await deliveryFixture();
+  f.emailStore.failMarkSent = 1;
+  f.emailStore.markFailed = async () => { throw new Error("synthetic unavailable ledger"); };
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 1, "fresh sending claim cannot be taken");
+  f.advance(6 * 60_000);
+  f.sender.script.push({ ok: true, id: "msg_1", duplicate: true });
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 2);
+  assert.deepEqual(f.sender.attempts[1], f.sender.attempts[0]);
+  assert.equal(f.row().status, "sent");
+});
+
+test("delivery uncertainty: markFailed commits then throws; fallback cannot rewrite its outcome", async () => {
+  const f = await deliveryFixture();
+  f.sender.script.push(deliveryTimeout);
+  const markFailed = f.emailStore.markFailed.bind(f.emailStore);
+  f.emailStore.markFailed = async (...args) => { await markFailed(...args); throw new Error("synthetic response lost"); };
+  await assert.rejects(runReviewRequestsJob(f.deps));
+  assert.equal(f.row().status, "failed");
+  assert.equal(f.row().lastError, "resend_timeout");
+  assert.equal(f.row().sendUncertain, true);
+  f.advance(2 * DAY_MS);
+  await runReviewRequestsJob(f.deps);
+  assert.equal(f.sender.attempts.length, 1);
+  assert.equal(f.row().status, "sent_unconfirmed");
+});
+
+for (const offset of [0, 1]) {
+  test(`delivery uncertainty: provider replay cutoff at 23 hours plus ${offset}ms`, async () => {
+    const f = await deliveryFixture();
+    f.emailStore.failMarkSent = 1;
+    await assert.rejects(runReviewRequestsJob(f.deps));
+    f.advance(23 * 60 * 60_000 + offset);
+    f.sender.script.push({ ok: true, id: "msg_1", duplicate: true });
+    await runReviewRequestsJob(f.deps);
+    assert.equal(f.sender.attempts.length, offset === 0 ? 2 : 1);
+    assert.equal(f.row().status, offset === 0 ? "sent" : "sent_unconfirmed");
+  });
+}
+
+// Exercise the actual Prisma-store implementation with a synthetic table (no DB/client).
+for (const kind of ["review_request", "review_reminder"] as const) {
+  for (const sequence of ["total-write-loss", "primary-write-loss", "after-commit-loss", "rejection-between", "timeout-before", "accepted-write-loss"] as const) {
+    test(`confirmation provenance: ${kind} ${sequence} cannot turn a conflict into acceptance`, async () => {
+      const f = await confirmationFixture(kind);
+      const markFailed = f.emailStore.markFailed;
+      const markSent = f.emailStore.markSent;
+      f.sender.script.push(sequence === "timeout-before" ? deliveryTimeout
+        : sequence === "accepted-write-loss" ? { ok: true, id: "real-acceptance" } : deliveryConflict);
+      let writes = 0;
+      if (sequence.includes("write-loss") || sequence === "after-commit-loss") {
+        f.emailStore.markFailed = async (...args) => {
+          writes++;
+          if (sequence === "after-commit-loss") await markFailed(...args);
+          if (sequence !== "primary-write-loss" || writes === 1) throw new Error("synthetic failure write lost");
+          await markFailed(...args);
+        };
+        if (sequence === "accepted-write-loss") f.emailStore.markSent = async () => { throw new Error("synthetic sent write lost"); };
+        await assert.rejects(f.run(), /synthetic/);
+        if (sequence === "total-write-loss" || sequence === "accepted-write-loss") {
+          await f.run();
+          assert.equal(f.sender.attempts.length, 1, "fresh sending claim stays busy");
+        }
+      } else await f.run();
+      f.emailStore.markFailed = markFailed;
+      f.emailStore.markSent = markSent;
+      f.advance(6 * 60_000);
+      if (sequence === "rejection-between") {
+        f.sender.script.push(deliveryRejected);
+        await f.run();
+        assert.equal(f.row().lastError, deliveryRejected.error);
+        assert.equal(f.row().sendUncertain, true);
+        f.advance(60_000);
+      }
+      f.sender.script.push(deliveryConflict);
+      const result = await f.run();
+      assert.equal(f.row().status, "failed");
+      assert.equal(f.row().sendUncertain, true);
+      assert.equal(f.row().resendMessageId, null);
+      assert.equal((result.body as { sentRequests: number; sentReminders: number })[kind === "review_request" ? "sentRequests" : "sentReminders"], 0);
+      assert.equal(f.sender.sent.length, sequence === "accepted-write-loss" ? 1 : 0);
+      assert.deepEqual(f.sender.attempts.at(-1), f.sender.attempts[0], "replay exact stored payload");
+      const attempts = f.sender.attempts.length;
+      f.advance(2 * DAY_MS);
+      await f.run();
+      assert.equal(f.row().status, "sent_unconfirmed");
+      assert.equal(f.sender.attempts.length, attempts, "no send beyond provider window");
+    });
+  }
+
+  for (const afterCommit of [false, true]) {
+    test(`confirmation provenance: ${kind} genuine acceptance retained, after-commit error=${afterCommit}`, async () => {
+      const f = await confirmationFixture(kind);
+      f.sender.script.push(deliveryConflict);
+      await f.run();
+      f.advance(60_000);
+      f.sender.script.push({ ok: true, id: "positive-provider-id", duplicate: true });
+      const markSent = f.emailStore.markSent;
+      if (afterCommit) f.emailStore.markSent = async (...args) => { await markSent(...args); throw new Error("synthetic committed response lost"); };
+      if (afterCommit) await assert.rejects(f.run(), /committed response lost/);
+      else await f.run();
+      assert.equal(f.row().status, "sent");
+      assert.equal(f.row().resendMessageId, "positive-provider-id");
+      assert.equal(f.row().lastError, null);
+      f.advance(2 * DAY_MS);
+      await f.run();
+      assert.equal(f.sender.attempts.length, 2);
+      assert.equal(f.row().status, "sent");
+    });
+  }
+
+  test(`confirmation provenance: ${kind} suppression after uncertain claim prevents provider call`, async () => {
+    const f = await confirmationFixture(kind);
+    f.sender.script.push(deliveryConflict);
+    await f.run();
+    const claim = f.emailStore.claim;
+    f.emailStore.claim = async input => {
+      const result = await claim(input);
+      await f.reviewStore.suppressReviewEmails({ orderId: f.orderId });
+      return result;
+    };
+    f.advance(60_000);
+    await f.run();
+    assert.equal(f.sender.attempts.length, 1);
+    assert.equal(f.row().status, "skipped");
+  });
+}
+
+// ---- Fix round 1 (A1/N1): observation facts are authoritative for reminder products ----
+
+const OBS_ORDER = "7100";
+const OBS_SHIPPED = Date.UTC(2026, 11, 16, 4, 0, 0);
+const OBS_REQUEST_SENT = OBS_SHIPPED + 14 * DAY_MS;
+const OBS_REMINDER_DUE = OBS_REQUEST_SENT + 7 * DAY_MS;
+
+function obsLine(id: string, title: string) {
+  return { ...creatineLine(id), title };
+}
+
+/** A fulfillment_observation fact row (status `observed` only for Shopify SUCCESS). */
+function observedShipment(fulfillmentId: string, shopifyStatus: "SUCCESS" | "CANCELLED", lines: ReturnType<typeof obsLine>[]) {
+  return {
+    status: shopifyStatus === "SUCCESS" ? ("observed" as const) : ("observed_inactive" as const),
+    snapshot: {
+      fulfillmentId,
+      shippedAt: new Date(OBS_SHIPPED).toISOString(),
+      updatedAt: new Date(OBS_SHIPPED).toISOString(),
+      status: shopifyStatus,
+      deliveredAt: null,
+      displayStatus: "IN_TRANSIT",
+      lineItems: lines,
+      source: "shopify-observation-v1",
+    },
+  };
+}
+
+function sentRequest(products: { productId: string; title: string }[], email = "observed@example.com") {
+  return {
+    status: "sent" as const,
+    lastError: null,
+    sentAt: new Date(OBS_REQUEST_SENT),
+    createdAt: new Date(OBS_REQUEST_SENT),
+    updatedAt: new Date(OBS_REQUEST_SENT),
+    sendUncertain: false,
+    snapshot: {
+      orderId: OBS_ORDER,
+      orderName: "#7100",
+      email,
+      emailHash: hashEmailForSuppression(email),
+      customerId: "gid-customer",
+      firstName: "Obs",
+      defaultDisplayName: "Obs",
+      productIds: products.map((p) => p.productId),
+      products: products.map((p) => ({ ...p, variantTitle: null, imageUrl: null })),
+    },
+  };
+}
+
+function observedOrderSnapshot(email = "observed@example.com") {
+  return { orderId: OBS_ORDER, orderName: "#7100", email, firstName: "Obs", test: false, customerId: "gid-customer", isRenewal: false, lineItems: [] };
+}
+
+function obsLive(lines: { lineId: string; title: string; currentQuantity?: number }[]): OrderLiveStatus {
+  return {
+    orderId: OBS_ORDER,
+    orderName: "#7100",
+    test: false,
+    cancelled: false,
+    financialStatus: "paid",
+    isRenewal: false,
+    lineItems: lines.map((l) => ({ lineId: l.lineId, productId: null, productHandle: null, title: l.title, currentQuantity: l.currentQuantity ?? 1 })),
+  } as OrderLiveStatus;
+}
+
+function reminderFor(candidate: LedgerOrderCandidate, live: OrderLiveStatus) {
+  return evaluateReviewReminderEligibility({
+    candidate,
+    now: new Date(OBS_REMINDER_DUE),
+    hasAnyReview: false,
+    isSuppressed: false,
+    liveStatus: live,
+    liveLookupPerformed: true,
+    requireLiveStatus: true,
+  });
+}
+
+const NMN = { productId: "nmn", title: "NMN" };
+const CREATINE = { productId: "creatine-monohydrate", title: "Creatine Monohydrate" };
+
+test("fix-r1 A1 (a): request sent, then the only observed fulfillment is cancelled -> no reminder from the request snapshot", () => {
+  const line = obsLine("71001", "NMN");
+  const live = obsLive([{ lineId: "71001", title: "NMN" }]); // still paid, uncancelled, quantity intact
+  const candidate: LedgerOrderCandidate = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    orderObservation: { snapshot: observedOrderSnapshot() },
+    observedShipments: [observedShipment("81001", "CANCELLED", [line])],
+    shipments: [],
+    backfillSeed: null,
+    reviewRequest: sentRequest([NMN]),
+    reviewReminder: null,
+  };
+  assert.deepEqual(reminderFor(candidate, live), { eligible: false, reason: "no_eligible_products", terminal: true });
+});
+
+test("fix-r1 A1 (b): unchanged active observed fulfillment still gets exactly its legitimate reminder", () => {
+  const line = obsLine("71001", "NMN");
+  const candidate: LedgerOrderCandidate = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    orderObservation: { snapshot: observedOrderSnapshot() },
+    observedShipments: [observedShipment("81001", "SUCCESS", [line])],
+    shipments: [],
+    backfillSeed: null,
+    reviewRequest: sentRequest([NMN]),
+    reviewReminder: null,
+  };
+  const decision = reminderFor(candidate, obsLive([{ lineId: "71001", title: "NMN" }]));
+  assert.equal(decision.eligible, true);
+  if (decision.eligible) assert.deepEqual(decision.products.map((p) => p.productId), ["nmn"]);
+});
+
+test("fix-r1 A1 (c): mixed shipments -> reminder only for the product on the still-active fulfillment", () => {
+  const nmn = obsLine("71001", "NMN");
+  const creatine = obsLine("71002", "Creatine Monohydrate");
+  const candidate: LedgerOrderCandidate = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    orderObservation: { snapshot: observedOrderSnapshot() },
+    observedShipments: [observedShipment("81001", "SUCCESS", [nmn]), observedShipment("81002", "CANCELLED", [creatine])],
+    shipments: [],
+    backfillSeed: null,
+    reviewRequest: sentRequest([NMN, CREATINE]),
+    reviewReminder: null,
+  };
+  const live = obsLive([{ lineId: "71001", title: "NMN" }, { lineId: "71002", title: "Creatine Monohydrate" }]);
+  const decision = reminderFor(candidate, live);
+  assert.equal(decision.eligible, true);
+  if (decision.eligible) assert.deepEqual(decision.products.map((p) => p.productId), ["nmn"]);
+  // If the active shipment's line is later refunded to zero, no product remains: still no snapshot rescue.
+  assert.deepEqual(
+    reminderFor(candidate, obsLive([{ lineId: "71001", title: "NMN", currentQuantity: 0 }, { lineId: "71002", title: "Creatine Monohydrate" }])),
+    { eligible: false, reason: "no_eligible_products", terminal: true },
+  );
+});
+
+test("fix-r1 A1 (d): legacy candidate without observation facts keeps the request-snapshot fallback", () => {
+  // Legacy shipping_confirmation row without line detail (older/backfilled ledger shape).
+  const candidate: LedgerOrderCandidate = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    shipments: [{
+      status: "sent",
+      lastError: null,
+      sentAt: new Date(OBS_SHIPPED),
+      createdAt: new Date(OBS_SHIPPED),
+      updatedAt: new Date(OBS_SHIPPED),
+      sendUncertain: false,
+      snapshot: { shipment: { fulfillmentId: "81001", orderId: OBS_ORDER, orderName: "#7100", email: "observed@example.com" } },
+    }],
+    backfillSeed: null,
+    reviewRequest: sentRequest([NMN]),
+    reviewReminder: null,
+  };
+  const decision = reminderFor(candidate, obsLive([{ lineId: "71001", title: "NMN" }]));
+  assert.equal(decision.eligible, true);
+  if (decision.eligible) {
+    assert.deepEqual(decision.products.map((p) => p.productId), ["nmn"]);
+    assert.equal(decision.email, "observed@example.com");
+  }
+});
+
+test("fix-r1 A1 item 4: an observed order whose fulfillments are all inactive is not rescued by a backfill seed or a superseded legacy row", () => {
+  const line = obsLine("71001", "Creatine Monohydrate");
+  const seed = {
+    orderId: OBS_ORDER,
+    orderName: "#7100",
+    email: "observed@example.com",
+    customerId: "gid-customer",
+    firstName: "Obs",
+    fullName: "Obs Erver",
+    test: false,
+    isRenewal: false,
+    firstShippedAt: new Date(OBS_SHIPPED).toISOString(),
+    lineItems: [line],
+  };
+  const legacyRow = {
+    status: "sent" as const,
+    lastError: null,
+    sentAt: new Date(OBS_SHIPPED),
+    createdAt: new Date(OBS_SHIPPED),
+    updatedAt: new Date(OBS_SHIPPED),
+    sendUncertain: false,
+    snapshot: { shipment: { fulfillmentId: "81001", orderId: OBS_ORDER, orderName: "#7100", email: "observed@example.com", lineItems: [line] } },
+  };
+  const base = {
+    orderId: OBS_ORDER,
+    orderConfirmation: null,
+    orderObservation: { snapshot: observedOrderSnapshot() },
+    observedShipments: [observedShipment("81001", "CANCELLED", [line])],
+    shipments: [],
+    backfillSeed: null,
+    reviewRequest: null,
+    reviewReminder: null,
+  } satisfies LedgerOrderCandidate;
+  const live = obsLive([{ lineId: "71001", title: "Creatine Monohydrate" }]);
+  const request = (candidate: LedgerOrderCandidate) =>
+    evaluateReviewRequestEligibility({
+      candidate,
+      now: new Date(OBS_SHIPPED + 15 * DAY_MS),
+      recentRequests: [],
+      isSuppressed: false,
+      liveStatus: live,
+      liveLookupPerformed: true,
+      requireLiveStatus: true,
+    });
+  // Non-terminal: a later replacement fulfillment can still become a real shipment fact.
+  const expected = { eligible: false, reason: "unshipped", terminal: false };
+  assert.deepEqual(request({ ...base, backfillSeed: seed }), expected);
+  assert.deepEqual(request({ ...base, shipments: [legacyRow] }), expected);
+  // Controls: the same seed / legacy row still works where observation facts are absent.
+  assert.equal(request({ ...base, orderObservation: undefined, observedShipments: undefined, backfillSeed: seed }).eligible, true);
+  assert.equal(request({ ...base, orderObservation: undefined, observedShipments: undefined, shipments: [legacyRow] }).eligible, true);
+  // Reminder path: a superseded legacy row cannot restore the cancelled product either.
+  assert.deepEqual(
+    reminderFor({ ...base, shipments: [legacyRow], reviewRequest: sentRequest([CREATINE]) }, live),
+    { eligible: false, reason: "no_eligible_products", terminal: true },
+  );
+});
+
+test("fix-r1 N1 (e): an observed-only candidate with a suppressed address is not counted eligible in the preliminary pass", async () => {
+  const now = OBS_SHIPPED + 15 * DAY_MS;
+  const emailStore = new MemoryStore(() => now);
+  const reviewStore = new MemoryReviewDataStore(emailStore, () => now);
+  reviewStore.sendingEnabledAt = new Date(OBS_SHIPPED - DAY_MS);
+  const email = "suppressed-observed@example.com";
+  const entries: RawLedgerEntry[] = [
+    { kind: "order_observation", orderId: OBS_ORDER, status: "observed" as never, lastError: null, sentAt: null, createdAt: new Date(OBS_SHIPPED - DAY_MS), updatedAt: new Date(OBS_SHIPPED - DAY_MS), sendUncertain: false, snapshot: observedOrderSnapshot(email) },
+    { kind: "fulfillment_observation", orderId: OBS_ORDER, status: "observed" as never, lastError: null, sentAt: null, createdAt: new Date(OBS_SHIPPED), updatedAt: new Date(OBS_SHIPPED), sendUncertain: false, snapshot: observedShipment("81001", "SUCCESS", [obsLine("71001", "NMN")]).snapshot },
+  ];
+  reviewStore.listCandidateOrders = async () => groupLedgerCandidates([OBS_ORDER], entries);
+  const run = async () =>
+    (await runReviewRequestsJob({
+      env: { REVIEW_REQUESTS_ENABLED: "false" },
+      emailStore,
+      reviewStore,
+      sender: new FakeSender(),
+      imageLookup: null,
+      orderStatusLookup: async () => new Map([[OBS_ORDER, obsLive([{ lineId: "71001", title: "NMN" }])]]),
+      now: () => new Date(now),
+      log: () => {},
+    })).body as { eligibleRequests: number; skippedByReason: Record<string, number> };
+  // Control: unsuppressed, the observed-only order is counted eligible.
+  assert.equal((await run()).eligibleRequests, 1);
+  // Address-wide suppression (no order-level row) must apply in the preliminary pass.
+  await reviewStore.suppressReviewEmails({ orderId: "unrelated-order", emailHash: hashEmailForSuppression(email) });
+  const body = await run();
+  assert.equal(body.eligibleRequests, 0);
+  assert.equal(body.skippedByReason["request:unsubscribed"], 1);
 });

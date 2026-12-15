@@ -697,3 +697,33 @@ test("REGRESSION r3b NB2: body read deadline is 1s and the route measures the bu
   assert.ok(arrival >= 0 && read > arrival, "startedAt must be taken before the body is read");
   assert.match(route, /handleShopifyOrderWebhook\([\s\S]*\bstartedAt,?[\s\S]*\}\)/, "route must pass startedAt to the handler");
 });
+
+test("sender privacy: thrown and unknown names use fixed codes without changing classification", async () => {
+  const marker="SYNTHETIC_PROVIDER_MARKER";
+  for(const name of [marker, "x".repeat(170)+marker]) {
+    assert.deepEqual(classifyResendError({name,message:marker}),{ok:false,retryable:true,uncertain:true,error:"resend_unknown_error"});
+    assert.equal(classifyResendError({name:"validation_error",message:`From address ${marker} domain is not verified`}).retryable,true);
+  }
+  const client={emails:{send:async()=>{throw Object.assign(new Error(marker),{name:marker,stack:marker,cause:{url:marker}});}}};
+  const sender=resendSender({SUPPLEMENTS_RESEND_API_KEY:"synthetic-key"},client as never)!;
+  assert.deepEqual(await sender.send({to:"recipient@customer.test",subject:"Synthetic",html:"test",text:"test",idempotencyKey:"synthetic",tag:"test"},100),{ok:false,retryable:true,uncertain:true,error:"resend_exception"});
+});
+
+
+test("observer boundary: authentication and allowlist precede reads/writes; invalid modes never fall through", async () => {
+  let reads = 0, writes = 0;
+  const env = { SUPPLEMENTS_SHOPIFY_WEBHOOK_SECRET: SECRET, SUPPLEMENTS_ORDER_WEBHOOK_MODE: "observe", SUPPLEMENTS_ORDER_OBSERVE_NOT_BEFORE: "2026-12-15T03:00:00.000Z" };
+  const { deps, sender } = setup({ env, now: () => Date.parse("2026-12-15T05:00:00.000Z"),
+    observationStore: { hasEvent: async () => { reads++; return false; }, record: async () => { writes++; return true; } },
+    observationLookup: async () => { reads++; return null; } });
+  const h = { "x-shopify-event-id": "00000000-0000-0000-0000-000000000001", "x-shopify-triggered-at": "2026-12-15T05:00:00.000Z" };
+  assert.equal((await deliver(deps, "orders/paid", orderPaidPayload(), { ...h, "x-shopify-hmac-sha256": "bad" })).status, 401);
+  assert.equal((await deliver(deps, "orders/paid", orderPaidPayload(), { ...h, "x-shopify-shop-domain": "other.myshopify.com" })).status, 401);
+  assert.equal((await deliver(deps, "orders/create", orderPaidPayload(), h)).body.reason, "unsupported_topic");
+  assert.equal(reads, 0); assert.equal(writes, 0);
+  env.SUPPLEMENTS_ORDER_WEBHOOK_MODE = "observ";
+  assert.equal((await deliver(deps, "orders/paid", orderPaidPayload(), h)).status, 503);
+  env.SUPPLEMENTS_ORDER_WEBHOOK_MODE = "disabled";
+  assert.equal((await deliver(deps, "orders/paid", orderPaidPayload(), h)).body.reason, "webhook_disabled");
+  assert.equal(sender.attempts.length, 0); assert.equal(reads, 0); assert.equal(writes, 0);
+});

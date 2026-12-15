@@ -1,3 +1,4 @@
+import { observationCutoff } from "../orders/webhooks/observation";
 import type { Env } from "../reviews/config";
 import { hashEmailForSuppression, normalizeCustomerEmail, reviewBrandConfig } from "../reviews/config";
 import type { ReviewDataStore } from "../reviews/store";
@@ -22,6 +23,10 @@ export async function runLifecycleJob(d: LifecycleJobDeps) {
   if (!cfg.secret || !d.sender || !d.deliveryLookup || !d.statusLookup || (cfg.usage && !cfg.notBefore)) return { status: 503, body: { ...result, error: "Lifecycle configuration incomplete" } };
   const now = d.now?.() ?? new Date();
   if (cfg.reminders && !reminderWindow(now, cfg.remindersNotBefore)) return { status: 503, body: { ...result, error: "Lifecycle configuration incomplete" } };
+  const futureOnly = d.env.SUPPLEMENTS_ORDER_WEBHOOK_MODE === "observe";
+  const futureCutoff = futureOnly ? observationCutoff(d.env) : null;
+  if (futureOnly && (!futureCutoff || futureCutoff > now)) return { status: 503, body: { ...result, error: "Lifecycle configuration incomplete" } };
+  const usageCutoff = new Date(Math.max(cfg.notBefore?.getTime() ?? 0, futureCutoff?.getTime() ?? 0));
   const clock = d.clock ?? Date.now, started = clock();
   const budget = () => clock() - started < 35_000;
   const configStillAllows = (kind: "usage" | "reminder") => lifecycleConfig(d.env)[kind === "usage" ? "usage" : "reminders"];
@@ -74,7 +79,7 @@ export async function runLifecycleJob(d: LifecycleJobDeps) {
       await send(pref, "reminder");
     }
     if (cfg.usage && budget()) {
-      const ids = await d.store.scanOrders(new Date(Math.max(now.getTime() - 120 * DAY, cfg.notBefore!.getTime())));
+      const ids = await d.store.scanOrders(new Date(Math.max(now.getTime() - 120 * DAY, usageCutoff.getTime())), futureOnly ? usageCutoff : undefined);
       let last = "";
       for (const id of ids) {
         if (!budget()) break;
@@ -84,7 +89,7 @@ export async function runLifecycleJob(d: LifecycleJobDeps) {
           for (const delivery of await d.deliveryLookup!(id, now)) {
             if (!budget()) break;
             const at = Date.parse(delivery.deliveredAt);
-            if (at < cfg.notBefore!.getTime() || at > now.getTime() || now.getTime() - at > 14 * DAY) { result.held++; continue; }
+            if (at < usageCutoff.getTime() || at > now.getTime() || now.getTime() - at > 14 * DAY) { result.held++; continue; }
             const pref = await d.store.ensure(delivery, hashEmailForSuppression(email));
             await send(pref, "usage");
           }

@@ -7,6 +7,10 @@
     {
       "path": "/api/jobs/review-requests",
       "schedule": "0 14 * * *"
+    },
+    {
+      "path": "/api/jobs/lifecycle",
+      "schedule": "17 * * * *"
     }
   ]
 }

@@ -1,3 +1,4 @@
+import type { ObservedShipment } from "../orders/webhooks/observation";
 import { findProduct, type Category, type Product } from "../catalog";
 import { catalogHandleForTitle } from "../orders/emails/images";
 import type { EmailLineItem, OrderSnapshot, ShipmentDetails } from "../orders/emails/types";
@@ -164,9 +165,19 @@ function extractOrderFacts(
   firstShippedAt: Date | null;
   shippedLines: EmailLineItem[];
   allOrderLines: EmailLineItem[];
+  /**
+   * True when authenticated Shopify observation facts exist for this order. Those facts are the
+   * authoritative shipment record: an observed fulfillment that is now inactive (cancelled etc.)
+   * contributes no lines, and nothing may restore them through legacy seeds or snapshots.
+   */
+  hasObservationFacts: boolean;
 } {
-  const orderSnap = (candidate.orderConfirmation?.snapshot ?? null) as Partial<OrderSnapshot> | null;
+  const orderSnap = (candidate.orderObservation?.snapshot ?? candidate.orderConfirmation?.snapshot ?? null) as (Partial<OrderSnapshot> & { customerId?: string | null; isRenewal?: boolean }) | null;
   const backfill = candidate.backfillSeed;
+  const observationFacts = hasObservationFacts(candidate);
+  const observedFulfillmentIds = new Set(
+    (candidate.observedShipments ?? []).map((row) => (row.snapshot as Partial<ObservedShipment> | null)?.fulfillmentId),
+  );
 
   const validShipments = candidate.shipments.filter(
     (s) => s.status === "sent" || s.status === "sent_unconfirmed",
@@ -180,28 +191,43 @@ function extractOrderFacts(
   let shipmentOrderName: string | null = null;
 
   for (const s of validShipments) {
-    const ts = s.sentAt ?? s.createdAt;
-    if (!firstShippedAt || ts.getTime() < firstShippedAt.getTime()) {
-      firstShippedAt = ts;
-    }
     const snap = s.snapshot as Partial<ShipmentLedgerSnapshot> | null;
     const detail = snap?.shipment as Partial<ShipmentDetails> | undefined;
+    // An observation fact for the same fulfillment (active or inactive) supersedes the shipment
+    // facts of its legacy confirmation row, so a later cancellation cannot be bypassed.
+    const superseded = Boolean(detail?.fulfillmentId && observedFulfillmentIds.has(detail.fulfillmentId));
+    const ts = s.sentAt ?? s.createdAt;
+    if (!superseded && (!firstShippedAt || ts.getTime() < firstShippedAt.getTime())) {
+      firstShippedAt = ts;
+    }
     if (detail && typeof detail === "object") {
       shipmentEmail ??= detail.email ?? null;
       shipmentFirstName ??= detail.firstName ?? null;
       shipmentFullName ??= detail.shippingAddress?.name ?? null;
       shipmentOrderName ??= detail.orderName ?? null;
-      if (Array.isArray(detail.lineItems)) {
+      if (!superseded && Array.isArray(detail.lineItems)) {
         for (const item of detail.lineItems) shippedLines.push(item);
       }
     }
   }
 
-  if (!firstShippedAt && backfill?.firstShippedAt) {
+  for (const row of candidate.observedShipments ?? []) {
+    const fact = row.snapshot as ObservedShipment | null;
+    if (row.status !== "observed" || fact?.status !== "SUCCESS" || !Array.isArray(fact.lineItems)) continue;
+    const ms = Date.parse(fact.shippedAt);
+    if (!Number.isFinite(ms)) continue;
+    if (!firstShippedAt || ms < firstShippedAt.getTime()) firstShippedAt = new Date(ms);
+    shippedLines.push(...fact.lineItems);
+  }
+
+  // A backfill seed is an operator-imported legacy shipment summary. Its shipment facts must never
+  // stand in for (or rescue) an order whose shipments are known from observation facts, e.g. one
+  // whose only observed fulfillment was cancelled. Seed identity/flags below remain usable.
+  if (!observationFacts && !firstShippedAt && backfill?.firstShippedAt) {
     const parsed = new Date(backfill.firstShippedAt);
     if (!Number.isNaN(parsed.getTime())) firstShippedAt = parsed;
   }
-  if (!shippedLines.length && backfill?.lineItems?.length) {
+  if (!observationFacts && !shippedLines.length && backfill?.lineItems?.length) {
     shippedLines.push(...backfill.lineItems);
   }
 
@@ -229,15 +255,21 @@ function extractOrderFacts(
   return {
     orderName,
     email,
-    customerId: backfill?.customerId ?? null,
+    customerId: orderSnap?.customerId ?? backfill?.customerId ?? null,
     firstName,
     fullName,
     test: Boolean(orderSnap?.test || backfill?.test || liveStatus?.test),
-    isRenewal: Boolean(isLedgerRenewal || backfill?.isRenewal || liveStatus?.isRenewal),
+    isRenewal: Boolean(orderSnap?.isRenewal || isLedgerRenewal || backfill?.isRenewal || liveStatus?.isRenewal),
     firstShippedAt,
     shippedLines,
     allOrderLines,
+    hasObservationFacts: observationFacts,
   };
+}
+
+/** Whether any authenticated Shopify observation fact (order or fulfillment, active or not) exists. */
+function hasObservationFacts(candidate: LedgerOrderCandidate): boolean {
+  return Boolean(candidate.orderObservation) || (candidate.observedShipments?.length ?? 0) > 0;
 }
 
 function resolveDistinctShippedProducts(
@@ -275,7 +307,7 @@ function resolveDistinctShippedProducts(
     if (liveQtyByLineId.has(line.id) && (liveQtyByLineId.get(line.id) ?? 0) <= 0) {
       continue;
     }
-    const product = resolveCatalogProductForLine(line, handleByLineId.get(line.id));
+    const product = resolveCatalogProductForLine(line, handleByLineId.get(line.id) ?? (line as EmailLineItem & { productHandle?: string }).productHandle);
     if (!product) continue;
     allCategories.add(product.category);
     if (!distinct.has(product.id)) {
@@ -493,8 +525,11 @@ export function evaluateReviewReminderEligibility(input: {
     ? shippedProducts.filter((p) => allowedIds.has(p.productId))
     : shippedProducts;
 
-  // Fallback to snapshot products if shipment rows were older or backfilled without full line detail.
-  if (!products.length && Array.isArray(reqSnap?.products) && reqSnap.products.length) {
+  // Fallback to snapshot products only for true legacy rows (older or backfilled shipments without
+  // full line detail). An observed order's facts are authoritative: when none of its requested
+  // products remain on an active observed shipment (e.g. the fulfillment was cancelled after the
+  // request), the empty list is a real answer and must not be refilled from the request snapshot.
+  if (!products.length && !facts.hasObservationFacts && Array.isArray(reqSnap?.products) && reqSnap.products.length) {
     products = reqSnap.products.flatMap((sp) => {
       const catProd = findProduct(sp.productId) ?? legacySkincareProduct(sp.productId);
       if (!catProd) return [];
@@ -555,7 +590,13 @@ export function candidateFirstShippedAtMs(candidate: LedgerOrderCandidate): numb
     const ts = (s.sentAt ?? s.createdAt).getTime();
     if (ts < first) first = ts;
   }
-  if (first === Number.POSITIVE_INFINITY && candidate.backfillSeed?.firstShippedAt) {
+  for (const row of candidate.observedShipments ?? []) {
+    const fact = row.snapshot as ObservedShipment | null;
+    if (row.status !== "observed" || fact?.status !== "SUCCESS") continue;
+    const ms = Date.parse(fact.shippedAt);
+    if (Number.isFinite(ms)) first = Math.min(first, ms);
+  }
+  if (first === Number.POSITIVE_INFINITY && !hasObservationFacts(candidate) && candidate.backfillSeed?.firstShippedAt) {
     const parsed = Date.parse(candidate.backfillSeed.firstShippedAt);
     if (!Number.isNaN(parsed)) first = parsed;
   }

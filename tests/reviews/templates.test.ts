@@ -86,7 +86,7 @@ test("1-product review request email renders on-brand chrome, 5 tappable stars, 
   const visible = visibleText(email.html);
   for (const expected of [
     "Order #1042",
-    "How is your Creatine Monohydrate going, Sam?",
+    "How is it going, Sam?",
     "Creatine Monohydrate",
     "281 g",
     "1 star",
@@ -147,7 +147,7 @@ test("2-product review request and reminder variants: graceful missing firstName
   );
   assert.equal(multiNoName.subject, "How is your recent IQON order going?");
   const visibleMulti = visibleText(multiNoName.html);
-  assert.ok(visibleMulti.includes("How is your IQON routine going?"));
+  assert.ok(visibleMulti.includes("Your honest take."));
   assert.ok(!visibleMulti.includes("Default Title"));
   // Ten star links total (5 per product)
   const starLinks = [...multiNoName.html.matchAll(/&amp;rating=[1-5]"/g)];

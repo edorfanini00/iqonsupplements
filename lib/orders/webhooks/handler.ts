@@ -30,6 +30,7 @@ import type { EmailBrandConfig, EmailLineItem, OrderSnapshot, RenderedEmail, Shi
 import type { AdminOrderInfo, AdminOrderLookup } from "./admin-order";
 import type { EmailSender, SendOutcome } from "./sender";
 import { hasMoreToFollow, isSubscriptionRenewal, orderSource, parseFulfillment, parseOrderPaid, shipmentReadiness, totalsMismatch } from "./shopify-payload";
+import { OBSERVER_TOPICS, observationCutoff, type ObservationLookup, type ObservationStore } from "./observation";
 import { TERMINAL_STATUSES, type ClaimResult, type EmailKind, type ShipmentLedgerSnapshot, type TransactionalEmailStore } from "./store";
 
 export const SUPPORTED_TOPICS = ["orders/paid", "fulfillments/create", "fulfillments/update"] as const;
@@ -45,6 +46,8 @@ export interface WebhookDeps {
   store: TransactionalEmailStore | null;
   /** null when Resend is not configured. */
   sender: EmailSender | null;
+  observationStore?: ObservationStore | null;
+  observationLookup?: ObservationLookup | null;
   imageLookup: StorefrontImageLookup | null;
   adminOrderLookup: AdminOrderLookup | null;
   brand: EmailBrandConfig;
@@ -154,7 +157,13 @@ export async function handleShopifyOrderWebhook(rawBody: Buffer | string, header
     log({ event: "rejected", reason: "invalid_signature" });
     return { status: 401, body: { ok: false, reason: "invalid_signature" } };
   }
-  if (!(SUPPORTED_TOPICS as readonly string[]).includes(topic)) {
+  // Absent mode preserves explicitly existing confirmation consumers. Daily activation
+  // must set observe before registering any callback. Typos never fall back to sending.
+  const mode = deps.env.SUPPLEMENTS_ORDER_WEBHOOK_MODE ?? "confirmations";
+  if (!["observe", "confirmations", "disabled"].includes(mode)) return retry("invalid_webhook_mode");
+  if (mode === "disabled") return ok({ ignored: true, reason: "webhook_disabled" });
+  const topics: readonly string[] = mode === "observe" ? OBSERVER_TOPICS : SUPPORTED_TOPICS;
+  if (!topics.includes(topic)) {
     // Acknowledge so Shopify does not keep retrying a subscription we never asked for.
     log({ event: "ignored", reason: "unsupported_topic" });
     return ok({ ignored: true, reason: "unsupported_topic" });
@@ -164,6 +173,35 @@ export async function handleShopifyOrderWebhook(rawBody: Buffer | string, header
     payload = JSON.parse(raw.toString("utf8"));
   } catch {
     return { status: 400, body: { ok: false, reason: "invalid_json" } };
+  }
+  if (mode === "observe") {
+    const cutoff = observationCutoff(deps.env), at = new Date(now());
+    if (!cutoff || cutoff > at || !deps.observationStore || !deps.observationLookup) return retry("observer_not_configured");
+    // Event ID, not delivery ID: one merchant action can have multiple deliveries.
+    // Keep the exact ID and topic; never trim/truncate or substitute the payload ID.
+    const eventId = headers.get("x-shopify-event-id");
+    if (!eventId || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventId))
+      return { status: 400, body: { ok: false, reason: "invalid_event_id" } };
+    const triggered = Date.parse(headers.get("x-shopify-triggered-at") ?? "");
+    if (!Number.isFinite(triggered) || triggered > at.getTime()) return { status: 400, body: { ok: false, reason: "invalid_event_time" } };
+    if (triggered < cutoff.getTime()) return ok({ ignored: true, reason: "before_activation" });
+    const p = payload && typeof payload === "object" ? payload as Record<string, unknown> : null;
+    const rawId = topic === "orders/paid" ? p?.id : p?.order_id;
+    const orderId = typeof rawId === "string" ? rawId : typeof rawId === "number" && Number.isSafeInteger(rawId) ? String(rawId) : "";
+    if (!/^\d{1,20}$/.test(orderId)) return { status: 400, body: { ok: false, reason: "invalid_order_id" } };
+    try {
+      if (await withTimeout(deps.observationStore.hasEvent(topic, eventId), remaining(), "observer_receipt")) return ok({ duplicate: true, observed: true });
+      const order = await withTimeout(deps.observationLookup(orderId, at), remaining(), "observer_order");
+      // A missing/incomplete read is retryable, not an acknowledged lost order.
+      if (!order || order.orderId !== orderId) return retry("observer_order_unavailable");
+      if (Date.parse(order.createdAt) < cutoff.getTime()) return ok({ ignored: true, reason: "before_activation" });
+      if (remaining() <= 0) return retry("observer_budget");
+      const recorded = await withTimeout(deps.observationStore.record(topic, eventId, order, cutoff, at), remaining(), "observer_commit");
+      return ok({ observed: true, duplicate: !recorded });
+    } catch {
+      // No raw Shopify/database errors (which can contain customer data).
+      return retry("observer_unavailable");
+    }
   }
   if (!deps.store || !deps.sender) {
     // Never send without a durable claim; Shopify retries once configuration lands.

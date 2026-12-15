@@ -1,0 +1,732 @@
+{
+  "base": "c2605be6e85827f824ae5c65d55552d0982e9313",
+  "files": [
+    {
+      "group": "visual",
+      "path": "docs/premium-lifecycle-emails.md",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "e30fb7e989e35abaf48ed134ce4e41fc98f4ec2568adfd76565eb30fb386807a",
+      "candidate_sha256": "e30fb7e989e35abaf48ed134ce4e41fc98f4ec2568adfd76565eb30fb386807a",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "lib/lifecycle/emails.ts",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "8eff2a997dfbc9f4eeac4fd3d39d3a16c8d7e612290a613d0b518d929fb3fbde",
+      "candidate_sha256": "8eff2a997dfbc9f4eeac4fd3d39d3a16c8d7e612290a613d0b518d929fb3fbde",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "lib/lifecycle/presentation.ts",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "1e09f0fd1b99d636b8593c509c54ed86679f1aac750065524a4bb223291d29c2",
+      "candidate_sha256": "1e09f0fd1b99d636b8593c509c54ed86679f1aac750065524a4bb223291d29c2",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "lib/reviews/emails.ts",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "05eb45410aadf98b0c89daaa3bf00fd1bcfe8eb49dc5475177806a975eefea03",
+      "candidate_sha256": "05eb45410aadf98b0c89daaa3bf00fd1bcfe8eb49dc5475177806a975eefea03",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/collagen-peptides-chocolate.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "7ffc8700326b8d85cd269fb895fa4d20b5793b7e9e09b4ca316e4a29e15bd056",
+      "candidate_sha256": "7ffc8700326b8d85cd269fb895fa4d20b5793b7e9e09b4ca316e4a29e15bd056",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/colostrum-context.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "e6e1f1d3fc76c534e72fc20bcda0a8031ec37c2c542e2b3193a0611020f2303d",
+      "candidate_sha256": "e6e1f1d3fc76c534e72fc20bcda0a8031ec37c2c542e2b3193a0611020f2303d",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/colostrum-powder.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "5b35081ba21fa1b04a6b90cbd9b2dddf0a41f316b1393be82a934cfe2d613817",
+      "candidate_sha256": "5b35081ba21fa1b04a6b90cbd9b2dddf0a41f316b1393be82a934cfe2d613817",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/copper-peptide-restore-cream.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "89ba970b5debb31036c5f29fc035819561dba12f303e771beec192ccf22e6b75",
+      "candidate_sha256": "89ba970b5debb31036c5f29fc035819561dba12f303e771beec192ccf22e6b75",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/creatine-context.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "caa9783a3f36609fb0c57daf0c64aebedbea9cf6549b689a1d239296b5434f51",
+      "candidate_sha256": "caa9783a3f36609fb0c57daf0c64aebedbea9cf6549b689a1d239296b5434f51",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/creatine-monohydrate.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "49422bce2e7200ee2a6ffc4aaaba9d0034c1833117449ef6ecd51cc323749b3a",
+      "candidate_sha256": "49422bce2e7200ee2a6ffc4aaaba9d0034c1833117449ef6ecd51cc323749b3a",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/enzyme-gel-cleanser.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "dac8feef06310139393615b6877683b62b3009fb536bd3a2532e5e941f7b34d3",
+      "candidate_sha256": "dac8feef06310139393615b6877683b62b3009fb536bd3a2532e5e941f7b34d3",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/exfoliating-pads.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "f453dc67bda73c2a42680a10b2987b588b830dadc94955b9a4b3da28d5863cba",
+      "candidate_sha256": "f453dc67bda73c2a42680a10b2987b588b830dadc94955b9a4b3da28d5863cba",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/firming-peptide-eye-gel.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "718c4adf98c4059701ae90081b4da3c669da0d9bc01c25714443a874a47c0f2d",
+      "candidate_sha256": "718c4adf98c4059701ae90081b4da3c669da0d9bc01c25714443a874a47c0f2d",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/glp-1-support.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "6d35d3a4d2cb30b6d16c5df9013583b9a180a15636be7caa372472f1740060a3",
+      "candidate_sha256": "6d35d3a4d2cb30b6d16c5df9013583b9a180a15636be7caa372472f1740060a3",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/gut-health.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "608f155bc9b73fde3f0f5126bbf396848969cd244f27948446d8c55e4ed069a7",
+      "candidate_sha256": "608f155bc9b73fde3f0f5126bbf396848969cd244f27948446d8c55e4ed069a7",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/hair-skin-nails-gummies.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "73983cbb25b394dfdbe78194633fb8eb50cdd9212eded7019d38891133284c18",
+      "candidate_sha256": "73983cbb25b394dfdbe78194633fb8eb50cdd9212eded7019d38891133284c18",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/hyaluronic-serum.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "ac9437c28d187e8683dc8174db1bfa21fba72aeffd832cad85a0514aa3a735f8",
+      "candidate_sha256": "ac9437c28d187e8683dc8174db1bfa21fba72aeffd832cad85a0514aa3a735f8",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/hydra-c-ferulic-serum.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "0346968100acdd10467e5bdeacb3a84bc088d6ce3412d637cc3f124422b9d4e6",
+      "candidate_sha256": "0346968100acdd10467e5bdeacb3a84bc088d6ce3412d637cc3f124422b9d4e6",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/hydrolyzed-collagen-peptides.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "fbb50e7d6b06311af7e7f713ee7292e41330ecf251315201e2fee024e227c8e0",
+      "candidate_sha256": "fbb50e7d6b06311af7e7f713ee7292e41330ecf251315201e2fee024e227c8e0",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/keto-5.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "90c563b0f436b6acf1a61270687a717119756f647b388842c27f095e8d220600",
+      "candidate_sha256": "90c563b0f436b6acf1a61270687a717119756f647b388842c27f095e8d220600",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/liver-support.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "2f5c5d44fdd152847858cf020019dfc37b88e5168965dd0211f84e74137b074a",
+      "candidate_sha256": "2f5c5d44fdd152847858cf020019dfc37b88e5168965dd0211f84e74137b074a",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/logo.png",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "242c0bc570ed132b28dc8a0d23d91fe8b788803196611a82fc6b7127a361e229",
+      "candidate_sha256": "242c0bc570ed132b28dc8a0d23d91fe8b788803196611a82fc6b7127a361e229",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/nmn-context.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "9caac5c64bf43249a34637f8462405e5f6026fd204d9bc5d9a1315d03f3b0570",
+      "candidate_sha256": "9caac5c64bf43249a34637f8462405e5f6026fd204d9bc5d9a1315d03f3b0570",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/nmn-hand.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "aa27a170c83c6993bfd395ddb00b906e86e2aadc397f624e49d1287166b2b5f7",
+      "candidate_sha256": "aa27a170c83c6993bfd395ddb00b906e86e2aadc397f624e49d1287166b2b5f7",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/nmn.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "4ead8b30734a3fbc214f1c4e2fa55ab7abf2e526fe5fd30f673e353ad3d1b74d",
+      "candidate_sha256": "4ead8b30734a3fbc214f1c4e2fa55ab7abf2e526fe5fd30f673e353ad3d1b74d",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/peptide-anti-wrinkle-day-cream.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "428c1e905ea49a9af891ee9ee3e672cea67f2388aa37801e92b63bc7cfd12575",
+      "candidate_sha256": "428c1e905ea49a9af891ee9ee3e672cea67f2388aa37801e92b63bc7cfd12575",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/provenance.json",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "687d1a033f93b47cf1e834d3100711dc1ed099a5d53889245d1c1e7bca8be0a1",
+      "candidate_sha256": "687d1a033f93b47cf1e834d3100711dc1ed099a5d53889245d1c1e7bca8be0a1",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/resveratrol.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "47e7fab0ce21cbc53673eb886084e3676af02728d86148b98464296fc40ddb22",
+      "candidate_sha256": "47e7fab0ce21cbc53673eb886084e3676af02728d86148b98464296fc40ddb22",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/retinol-context.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "bf99edc1b3a34a5776e2ed21e9c569e0ff200be1ae79aee158f4370777800408",
+      "candidate_sha256": "bf99edc1b3a34a5776e2ed21e9c569e0ff200be1ae79aee158f4370777800408",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/retinol-rx.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "9cbec3aa465c56f1ff922187d5225d374321980cc8db2a3a5150a2b422d44d2b",
+      "candidate_sha256": "9cbec3aa465c56f1ff922187d5225d374321980cc8db2a3a5150a2b422d44d2b",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "public/images/email/premium-lifecycle/serum-context.jpg",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "d3291c26df0449006dd532605a9a39dd94de167dfa9d62641e56e0d10e76383e",
+      "candidate_sha256": "d3291c26df0449006dd532605a9a39dd94de167dfa9d62641e56e0d10e76383e",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "scripts/check-premium-email-contracts.ts",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "7e5ec87ebf2d88e1c4c99039414caa4ff494fbe8e9847c0e34a39dc34a64a863",
+      "candidate_sha256": "7e5ec87ebf2d88e1c4c99039414caa4ff494fbe8e9847c0e34a39dc34a64a863",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "scripts/compose-premium-email-sheets.ts",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "bdfe1f593e43afc5794c378e504b348ad2c8aa6a1b895815bf434d34ff9bed0c",
+      "candidate_sha256": "bdfe1f593e43afc5794c378e504b348ad2c8aa6a1b895815bf434d34ff9bed0c",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "scripts/prepare-premium-email-assets.ts",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "5aefa79c4c4e0f95928b6d08bf940abb8338d13f35483afe10bb934ad34cc58a",
+      "candidate_sha256": "5aefa79c4c4e0f95928b6d08bf940abb8338d13f35483afe10bb934ad34cc58a",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "scripts/render-premium-email-previews.ts",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "b7e80650f184958401fb9f80a0fd25393ce465f0403c18b1be0501d1aed121b3",
+      "candidate_sha256": "b7e80650f184958401fb9f80a0fd25393ce465f0403c18b1be0501d1aed121b3",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "visual",
+      "path": "tests/reviews/templates.test.ts",
+      "original_commit": "d985bf8f1674680bdc32e48d89a720e29dc89348",
+      "original_sha256": "7296f0abfd25865d5f63f595fef6a17570b7f103b854cd9dabadfd706bf8ad83",
+      "candidate_sha256": "7296f0abfd25865d5f63f595fef6a17570b7f103b854cd9dabadfd706bf8ad83",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/api/jobs/review-requests/route.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "0432dceb3b11c8c8cb39b546d6b4cfe7d456f0c0179ccde5e6087ac0ea2ae29c",
+      "candidate_sha256": "0432dceb3b11c8c8cb39b546d6b4cfe7d456f0c0179ccde5e6087ac0ea2ae29c",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/api/reviews/submit/route.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "f52b0656523765fb7e8c342f522b7e3787e037d26225acc6bcc8f27f9b242ba3",
+      "candidate_sha256": "f52b0656523765fb7e8c342f522b7e3787e037d26225acc6bcc8f27f9b242ba3",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/api/reviews/unsubscribe/route.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "05d1d0ef35a0458a343c501278c8d75fc5f2353c4d78040938ae583581ad8b1e",
+      "candidate_sha256": "05d1d0ef35a0458a343c501278c8d75fc5f2353c4d78040938ae583581ad8b1e",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/[token]/page.tsx",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": null,
+      "candidate_sha256": null,
+      "deleted": true,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/[token]/review-form.tsx",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": null,
+      "candidate_sha256": null,
+      "deleted": true,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/[token]/route.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "48f1f15427ca9d0f09227f449d7f198539af38d48026ecc23f72579a76936330",
+      "candidate_sha256": "48f1f15427ca9d0f09227f449d7f198539af38d48026ecc23f72579a76936330",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/page.tsx",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": null,
+      "candidate_sha256": null,
+      "deleted": true,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/review.css",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": null,
+      "candidate_sha256": null,
+      "deleted": true,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/route.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "d40a854afa6444a3dfb9f71805668dc3d3f50af70c66530d2def088c02ed337b",
+      "candidate_sha256": "d40a854afa6444a3dfb9f71805668dc3d3f50af70c66530d2def088c02ed337b",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/strip-token.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": null,
+      "candidate_sha256": null,
+      "deleted": true,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/unsubscribe/[token]/page.tsx",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": null,
+      "candidate_sha256": null,
+      "deleted": true,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/unsubscribe/[token]/route.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "a10dc13d657b96f0e660bcc76e906ad4ad0e186044d5734b215d63d70d801cbe",
+      "candidate_sha256": "a10dc13d657b96f0e660bcc76e906ad4ad0e186044d5734b215d63d70d801cbe",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "app/review/unsubscribe/[token]/unsubscribe-client.tsx",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": null,
+      "candidate_sha256": null,
+      "deleted": true,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "docs/review-requests.md",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "477469e650e95861c15b5ee38380cf3f23857cedefe6f05e0b8ce87423fdfaf2",
+      "candidate_sha256": "477469e650e95861c15b5ee38380cf3f23857cedefe6f05e0b8ce87423fdfaf2",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/orders/emails/images.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "02e17e706f5c646ebd9348430effbd2b25fbeae4de3e460754578d922394389c",
+      "candidate_sha256": "02e17e706f5c646ebd9348430effbd2b25fbeae4de3e460754578d922394389c",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/orders/webhooks/sender.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "e80e682089d5c159e2b77ef183b5922e4febdf1ed67c308940b9266b0e8523f7",
+      "candidate_sha256": "e80e682089d5c159e2b77ef183b5922e4febdf1ed67c308940b9266b0e8523f7",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/reviews/job.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "66f8d7aadcdfc81a70f765b247ab21470f2591e8971846a69a3bd350e615c2f9",
+      "candidate_sha256": "66f8d7aadcdfc81a70f765b247ab21470f2591e8971846a69a3bd350e615c2f9",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/reviews/private-document.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "8004b3b084cdc4787b28fdd2d0d32bb046c45d93b39ee5a9a88b1afa269b7e1b",
+      "candidate_sha256": "8004b3b084cdc4787b28fdd2d0d32bb046c45d93b39ee5a9a88b1afa269b7e1b",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/reviews/private-pages.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "a6f97a976759541808def6449b4364e96fa7fdc917f6c73c1f096477348c1a6f",
+      "candidate_sha256": "a6f97a976759541808def6449b4364e96fa7fdc917f6c73c1f096477348c1a6f",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/reviews/private-response.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "6c5bd5f44e5e0bc8e1fb837f46dcf5f6c2ba1452d225bb8d56cabba7b6488495",
+      "candidate_sha256": "6c5bd5f44e5e0bc8e1fb837f46dcf5f6c2ba1452d225bb8d56cabba7b6488495",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/reviews/public.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "8bc0377cf160d9ddcb056994b84786e5ab6dabd68845cd7cffb583f22fbda0c8",
+      "candidate_sha256": "8bc0377cf160d9ddcb056994b84786e5ab6dabd68845cd7cffb583f22fbda0c8",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/reviews/telemetry.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "ba3592bac7776659925145cf942ae3409f5f54b9efe8b68bed77bc5e471b4757",
+      "candidate_sha256": "ba3592bac7776659925145cf942ae3409f5f54b9efe8b68bed77bc5e471b4757",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/reviews/token.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "129c8f80fe97b15c238b8499fc155d95f6f3011c7b3b18cd74ad0b7a3e473664",
+      "candidate_sha256": "129c8f80fe97b15c238b8499fc155d95f6f3011c7b3b18cd74ad0b7a3e473664",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "lib/reviews/unsubscribe.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "fec6833b8b20ba0e3fabc2fa054253c79ae02564f7be5cd8e369e562d94a9305",
+      "candidate_sha256": "fec6833b8b20ba0e3fabc2fa054253c79ae02564f7be5cd8e369e562d94a9305",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "next.config.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "71fe362f20fdbef6f7b7d0efa0deca1ddf9962126530751cc2ca0866a9b535af",
+      "candidate_sha256": "71fe362f20fdbef6f7b7d0efa0deca1ddf9962126530751cc2ca0866a9b535af",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "public/review/private-form.js",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "030757e585f29e26ebb45c5df8eb7cc7cf01837dcd8a46c635015819cfe3511d",
+      "candidate_sha256": "030757e585f29e26ebb45c5df8eb7cc7cf01837dcd8a46c635015819cfe3511d",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "public/review/private.css",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "d4437d462dca63100902980023004dd6994b17c50b9e1565d06ce5a8987ffd60",
+      "candidate_sha256": "d4437d462dca63100902980023004dd6994b17c50b9e1565d06ce5a8987ffd60",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "tests/e2e/review-private-boundary.e2e.mjs",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "4fbb0fb941217e6e31c927b8ec28de91edfc701ad5f53c4044d5acab22269ed8",
+      "candidate_sha256": "4fbb0fb941217e6e31c927b8ec28de91edfc701ad5f53c4044d5acab22269ed8",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "tests/e2e/review-private-fixture-hook.mjs",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "18840fc8931392a2893e2ea67033d60c762cc5b7d1f1002df7c24aaf161df3ac",
+      "candidate_sha256": "18840fc8931392a2893e2ea67033d60c762cc5b7d1f1002df7c24aaf161df3ac",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "tests/orders/templates.test.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "537674fe4e67144b4fd95e98178018e8e7c735318d664446ae12430873225ea3",
+      "candidate_sha256": "537674fe4e67144b4fd95e98178018e8e7c735318d664446ae12430873225ea3",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "tests/orders/webhook-handler.test.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "2269009309fbacc0ae2bb354b360e0af5b7e3dfc0650dc0b78578d29e90d10ce",
+      "candidate_sha256": "2269009309fbacc0ae2bb354b360e0af5b7e3dfc0650dc0b78578d29e90d10ce",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "tests/reviews/memory.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "4e0f3109f1128015d7f072b00914846fc781a4f5178c5336eb97e020887c5fcf",
+      "candidate_sha256": "4e0f3109f1128015d7f072b00914846fc781a4f5178c5336eb97e020887c5fcf",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "tests/reviews/privacy.test.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "2e126e9c96767335f034ae568c41ab18f2f844fd2681ac6ffbb65435c02e8f0e",
+      "candidate_sha256": "2e126e9c96767335f034ae568c41ab18f2f844fd2681ac6ffbb65435c02e8f0e",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "security",
+      "path": "tests/reviews/unit.test.ts",
+      "original_commit": "7f35b121a68ee8f2699bb4c85bec911aab995383",
+      "original_sha256": "aa0677bbf85dd1c4aa17214448e61e6079e082ada20976f37f7b051be785f9fa",
+      "candidate_sha256": "aa0677bbf85dd1c4aa17214448e61e6079e082ada20976f37f7b051be785f9fa",
+      "deleted": false,
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "lib/reviews/config.ts",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "876fc5cec355f4c6ecda87fa76da3659be49ada20a3071aa3fb0cd4eebe7b727",
+      "candidate_sha256": "876fc5cec355f4c6ecda87fa76da3659be49ada20a3071aa3fb0cd4eebe7b727",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "lib/reviews/constants.ts",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "76b7673acbb9ed5079ea03f13089849fe03b77a0f3d54a9e71d5ef74b8db59da",
+      "candidate_sha256": "76b7673acbb9ed5079ea03f13089849fe03b77a0f3d54a9e71d5ef74b8db59da",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "lib/reviews/eligibility.ts",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "c66d595f5a49be6e2afc4378b740c72adb9907442d3e5d0c0e9c7634af523c58",
+      "candidate_sha256": "c66d595f5a49be6e2afc4378b740c72adb9907442d3e5d0c0e9c7634af523c58",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "lib/reviews/store.ts",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "0186f4bab485674a6745936187ffb325ab68319bb2debc58ed5b0db3c6da950e",
+      "candidate_sha256": "0186f4bab485674a6745936187ffb325ab68319bb2debc58ed5b0db3c6da950e",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "lib/reviews/submit.ts",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "ee2dda41c050ac9a7c09ce2298beff79c09ed11796787ee801f8eb6d04874574",
+      "candidate_sha256": "ee2dda41c050ac9a7c09ce2298beff79c09ed11796787ee801f8eb6d04874574",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "lib/lifecycle/config.ts",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "2141c8624c2b20bed4fe76b6a1b9b4091c95f6dd4ce591bc9fd1e22fb93c8ef0",
+      "candidate_sha256": "2141c8624c2b20bed4fe76b6a1b9b4091c95f6dd4ce591bc9fd1e22fb93c8ef0",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "lib/lifecycle/job.ts",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "0c273cf749118c448e233c8fc1b32dd3f42f86bc270d6aeaaf24c775e44c9780",
+      "candidate_sha256": "0c273cf749118c448e233c8fc1b32dd3f42f86bc270d6aeaaf24c775e44c9780",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "lib/orders/webhooks/store.ts",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "1b73f5f173cad110a81180b98e75a2e888f911cc6a8e5fcbdb459fe2b84538bb",
+      "candidate_sha256": "1b73f5f173cad110a81180b98e75a2e888f911cc6a8e5fcbdb459fe2b84538bb",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "vercel.json",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "89c1ed0486bea74821fdb11a340924f4fbdb253d96276b5166b2677f67dad2ac",
+      "candidate_sha256": "89c1ed0486bea74821fdb11a340924f4fbdb253d96276b5166b2677f67dad2ac",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "prisma/schema.prisma",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "8bbf1fff27cfa28d27a7a891888d8f0a647a96280fad44e1acc55f9d1b7071a9",
+      "candidate_sha256": "8bbf1fff27cfa28d27a7a891888d8f0a647a96280fad44e1acc55f9d1b7071a9",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "package.json",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "a4101245d6eaeaba2f02f713dea7b0fdd132b0761de22d7f34f3b00d94a282f8",
+      "candidate_sha256": "a4101245d6eaeaba2f02f713dea7b0fdd132b0761de22d7f34f3b00d94a282f8",
+      "match": true
+    },
+    {
+      "group": "unchanged-boundary",
+      "path": "package-lock.json",
+      "original_commit": "c2605be6e85827f824ae5c65d55552d0982e9313",
+      "original_sha256": "bcc57f4441c19cc52813921f7ded515ded0c3c59bd90f32ecffbdd65a5c87958",
+      "candidate_sha256": "bcc57f4441c19cc52813921f7ded515ded0c3c59bd90f32ecffbdd65a5c87958",
+      "match": true
+    }
+  ],
+  "workflow_exception": "runner/test-selection union and independent synthetic browser job only; no source overlap"
+}
