@@ -1,122 +1,104 @@
 "use client";
 /**
- * The affiliate's share links, one card each, named by what they sell
- * (LINK_LABELS: "Peptides" for the iqonhealth.com link, "Supplements &
- * Skincare" for the iqondaily.com link; owner steer 2026-12-16): label with the
- * domain as small secondary text, the link and a Copy button, then clicks and
- * the orders that used that code today / 7 days / 30 days / all time (New York
- * days) as four tiles (2 x 2 on a phone, 4 across from sm). IQON Health keeps
- * the single counter store; this card reads it through the relayed
- * GET /api/affiliates/link-clicks. A measure that cannot be read is named in
- * one "not available" line (never a made-up 0, never a dash).
+ * The affiliate's share links (owner steer 2 and 3, 2026-12-16): one period
+ * switcher (Today / 7 days / 30 days / All time) drives a summary row (total
+ * clicks and total orders across both links) and one card per link with the
+ * same anatomy: label by what it sells (LINK_LABELS: "Peptides" for the
+ * iqonhealth.com link, "Supplements & Skincare" for the iqondaily.com link),
+ * the domain as muted text, the link in a truncating field with Copy, then
+ * that link's clicks and orders for the period and one conversion line.
+ * IQON Health keeps the single counter store; this card reads it through the
+ * relayed GET /api/affiliates/link-clicks. A measure that cannot be read says
+ * "Not available" (never a made-up 0, never a dash). Three text sizes:
+ * 28px numbers, 14px titles, 12px labels.
  */
 import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
-import { LINK_LABELS } from "@/lib/affiliate-link-clicks";
+import { PeriodStat, PeriodSwitcher } from "@/components/affiliates/shared/LinkClicksPeriod";
+import { conversionPercent, DEFAULT_LINK_PERIOD, isWindowCounts, LINK_LABELS, type LinkPeriod, type WindowCounts } from "@/lib/affiliate-link-clicks";
 
-type WindowCounts = { today: number; d7: number; d30: number; all: number };
 type LinkEntry = { code: string; url: string; clicks: WindowCounts | null; orders: WindowCounts | null };
 type Payload = { timeZone: string; today: string; health: LinkEntry | null; daily: LinkEntry | null };
 
-const WINDOWS: { key: keyof WindowCounts; label: string }[] = [
-  { key: "today", label: "Today" },
-  { key: "d7", label: "7 days" },
-  { key: "d30", label: "30 days" },
-  { key: "all", label: "All time" },
-];
-
-const isCounts = (v: unknown): v is WindowCounts =>
-  !!v && typeof v === "object" && WINDOWS.every((w) => Number.isFinite((v as Record<string, unknown>)[w.key]));
 const asEntry = (v: unknown): LinkEntry | null => {
   if (!v || typeof v !== "object") return null;
   const e = v as Record<string, unknown>;
   if (typeof e.code !== "string" || typeof e.url !== "string") return null;
-  return { code: e.code, url: e.url, clicks: isCounts(e.clicks) ? e.clicks : null, orders: isCounts(e.orders) ? e.orders : null };
+  return { code: e.code, url: e.url, clicks: isWindowCounts(e.clicks) ? e.clicks : null, orders: isWindowCounts(e.orders) ? e.orders : null };
 };
-
-const n = (value: number) => value.toLocaleString("en-US");
 
 /** "iqonhealth.com/r/CODE": the code stays visible on a phone; Copy takes the full URL. */
 const displayUrl = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "");
 
-function CopyLinkButton({ label, url }: { label: string; url: string }) {
+/** Sum one window across the shown links; null when any shown link's counter could not be read. */
+function sumWindow(entries: (WindowCounts | null)[], period: LinkPeriod): number | null {
+  let total = 0;
+  for (const e of entries) {
+    if (!e) return null;
+    total += e[period];
+  }
+  return total;
+}
+
+function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LABELS; entry: LinkEntry; testId: string; period: LinkPeriod }) {
+  const { label, domain } = LINK_LABELS[link];
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
   useEffect(() => {
     if (state !== "copied") return;
     const id = window.setTimeout(() => setState("idle"), 2000);
     return () => window.clearTimeout(id);
   }, [state]);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(entry.url);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+  }
+  const clicks = entry.clicks ? entry.clicks[period] : null;
+  const orders = entry.orders ? entry.orders[period] : null;
+  const conversion = clicks === null || orders === null ? null : conversionPercent(clicks, orders);
   return (
-    <>
-      <button
-        type="button"
-        aria-label={state === "copied" ? `${label} link copied` : `Copy ${label} link`}
-        onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(url);
-            setState("copied");
-          } catch {
-            setState("failed");
-          }
-        }}
-        className="inline-flex items-center gap-2 rounded-full px-4 py-2 text-[10px] uppercase tracking-[0.18em] font-sans bg-[#20282c] text-white hover:bg-[#20282c]/90 transition-colors shrink-0"
-      >
-        {state === "copied" ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-        {state === "copied" ? "Copied" : "Copy link"}
-      </button>
-      {state === "failed" ? (
-        <p role="alert" className="basis-full text-xs opacity-70">
-          Copy is blocked here. Select the link above to copy it.
+    <div data-testid={testId} className="flex min-w-0 flex-col rounded-lg border border-[#20282c]/10 bg-white/70 p-5 lg:p-6">
+      <h3 className="text-sm font-medium leading-5 text-[#20282c]">{label}</h3>
+      <p className="mt-1 text-xs leading-4 text-[#64717a]">{domain}</p>
+      <div className="mt-5 flex items-center gap-3">
+        <p aria-label={`Your ${label} link`} title={entry.url} className="min-w-0 flex-1 truncate rounded-md border border-[#20282c]/10 bg-white px-3.5 py-2.5 font-mono text-xs leading-5 text-[#20282c]">
+          {displayUrl(entry.url)}
         </p>
-      ) : null}
-    </>
-  );
-}
-
-function LinkStats({ link, entry, testId }: { link: keyof typeof LINK_LABELS; entry: LinkEntry; testId: string }) {
-  const { label, domain } = LINK_LABELS[link];
-  const missing = [entry.clicks ? null : "Clicks", entry.orders ? null : "Orders"].filter(Boolean);
-  return (
-    <div data-testid={testId} className="rounded-lg border border-[#20282c]/10 bg-white/70 p-4 sm:p-5">
-      <h3 className="text-base font-medium leading-tight">{label}</h3>
-      <p className="text-[11px] font-mono opacity-60 mt-0.5">{domain}</p>
-      <p aria-label={`Your ${label} link`} title={entry.url} className="mt-3 rounded-md border border-[#20282c]/10 bg-white px-2.5 py-2 text-xs font-mono break-all">
-        {displayUrl(entry.url)}
-      </p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <CopyLinkButton label={label} url={entry.url} />
+        <button
+          type="button"
+          onClick={copy}
+          aria-label={state === "copied" ? `${label} link copied` : `Copy ${label} link`}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#20282c] px-3 py-2.5 text-xs font-medium leading-5 text-white transition-colors hover:bg-[#20282c]/90 sm:px-4"
+        >
+          {state === "copied" ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+          {/* On a phone the label yields its width to the link so the code stays readable; the icon and aria-label remain. */}
+          {state === "copied" ? "Copied" : <span className="hidden sm:inline">Copy</span>}
+        </button>
       </div>
-      <div className="mt-4 border-t border-[#20282c]/10 pt-4">
-        {entry.clicks || entry.orders ? (
-          <dl aria-label={`${label} link clicks and orders`} className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {WINDOWS.map((w) => (
-              <div key={w.key} data-window={w.key} className="rounded-md bg-[#f3f5f5] px-3 py-2.5 min-w-0">
-                <dt className="text-[10px] uppercase tracking-[0.14em] opacity-70 whitespace-nowrap">{w.label}</dt>
-                {entry.clicks ? (
-                  <dd className="mt-1 flex items-baseline gap-1.5">
-                    <span className="text-xl font-mono font-medium" data-window={w.key} data-measure="clicks">
-                      {n(entry.clicks[w.key])}
-                    </span>{" "}
-                    <span className="text-xs opacity-70">{entry.clicks[w.key] === 1 ? "click" : "clicks"}</span>
-                  </dd>
-                ) : null}
-                {entry.orders ? (
-                  <dd className="mt-0.5 text-xs">
-                    <span className="font-mono" data-window={w.key} data-measure="orders">
-                      {n(entry.orders[w.key])}
-                    </span>{" "}
-                    <span className="opacity-70">{entry.orders[w.key] === 1 ? "order" : "orders"}</span>
-                  </dd>
-                ) : null}
-              </div>
-            ))}
-          </dl>
-        ) : null}
-        {missing.length ? (
-          <p className="mt-2 text-xs opacity-70" data-unavailable="true" data-measure={missing.join(" ").toLowerCase()}>
-            {missing.length === 2 ? "Clicks and orders are" : `${missing[0]} are`} not available right now.
-          </p>
-        ) : null}
+      {state === "failed" ? (
+        <div className="mt-3">
+          <p role="alert" className="text-xs text-[#64717a]">Copy is blocked here. Select the full link below to copy it.</p>
+          <input
+            aria-label={`Your full ${label} link`}
+            readOnly
+            value={entry.url}
+            autoFocus
+            onFocus={(e) => e.target.select()}
+            className="mt-2 w-full min-w-0 rounded-md border border-[#20282c]/10 bg-white px-3.5 py-2.5 font-mono text-xs text-[#20282c]"
+          />
+        </div>
+      ) : null}
+      <div className="mt-6 border-t border-[#20282c]/10 pt-5" data-testid={`${testId}-stats`} data-period={period}>
+        <div className="grid grid-cols-2 gap-4">
+          <PeriodStat label="Clicks" value={clicks} measure="clicks" />
+          <PeriodStat label="Orders" value={orders} measure="orders" />
+        </div>
+        <p className="mt-4 text-xs leading-4 text-[#64717a]" data-measure="conversion">
+          {clicks === null || orders === null ? "Conversion is not available right now." : conversion === null ? "No clicks in this period yet." : `Conversion ${conversion}`}
+        </p>
       </div>
     </div>
   );
@@ -124,6 +106,7 @@ function LinkStats({ link, entry, testId }: { link: keyof typeof LINK_LABELS; en
 
 export function LinkClicksCard() {
   const [data, setData] = useState<Payload | null | "unavailable">(null);
+  const [period, setPeriod] = useState<LinkPeriod>(DEFAULT_LINK_PERIOD);
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/affiliates/link-clicks", { credentials: "include", cache: "no-store", signal: controller.signal })
@@ -144,32 +127,49 @@ export function LinkClicksCard() {
     return () => controller.abort();
   }, []);
 
+  const shown = data && data !== "unavailable" ? [data.health, data.daily].filter((e): e is LinkEntry => !!e) : [];
+  const totalClicks = sumWindow(shown.map((e) => e.clicks), period);
+  const totalOrders = sumWindow(shown.map((e) => e.orders), period);
+  const both = data !== null && data !== "unavailable" && !!data.daily;
+
   return (
-    <section aria-label="Your links" data-testid="link-clicks-card" className="glass-surface rounded-lg p-5 mb-8">
-      <p className="text-xs uppercase tracking-widest">Your links</p>
-      <p className="text-sm mt-2">Share a link: your code is applied automatically. Below each link, how many people opened it and how many orders used that code.</p>
+    <section aria-label="Your links" data-testid="link-clicks-card" className="glass-surface rounded-lg p-5 md:p-7 mb-8">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="min-w-0">
+          <h2 className="text-sm font-medium leading-5 text-[#20282c]">{both ? "Your links" : "Your link"}</h2>
+          <p className="mt-1 text-sm leading-5 text-[#64717a]">
+            {both ? "Anyone who shops through one of these links gets your code applied at checkout." : "Anyone who shops through this link gets your code applied at checkout."}
+          </p>
+        </div>
+        <PeriodSwitcher value={period} onChange={setPeriod} className="lg:shrink-0" />
+      </div>
       {data === null ? (
-        <p role="status" className="text-sm opacity-70 mt-3">
+        <p role="status" className="mt-6 text-sm text-[#64717a]">
           Loading clicks…
         </p>
       ) : data === "unavailable" ? (
-        <p role="status" className="text-sm opacity-70 mt-3">
+        <p role="status" className="mt-6 text-sm text-[#64717a]">
           Clicks are not available right now.
         </p>
       ) : (
-        <div className="mt-4 space-y-3">
-          {data.health ? <LinkStats link="health" entry={data.health} testId="link-clicks-health" /> : null}
-          {data.daily ? (
-            <LinkStats link="daily" entry={data.daily} testId="link-clicks-daily" />
-          ) : (
-            <p className="text-xs opacity-70" data-testid="link-clicks-daily-pending">
+        <>
+          <div className="mt-6 grid grid-cols-2 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-summary" data-period={period}>
+            <PeriodStat label="Clicks" value={totalClicks} measure="clicks" testId="link-clicks-total-clicks" />
+            <PeriodStat label="Orders" value={totalOrders} measure="orders" testId="link-clicks-total-orders" />
+          </div>
+          <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {data.health ? <LinkStats link="health" entry={data.health} testId="link-clicks-health" period={period} /> : null}
+            {data.daily ? <LinkStats link="daily" entry={data.daily} testId="link-clicks-daily" period={period} /> : null}
+          </div>
+          {!data.daily ? (
+            <p className="mt-4 text-xs leading-4 text-[#64717a]" data-testid="link-clicks-daily-pending">
               Your Supplements &amp; Skincare link appears once your supplements code is confirmed.
             </p>
-          )}
-          <p className="text-[11px] opacity-60 pt-1">
-            Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. Repeat clicks from the same browser within 30 minutes and link previews are not counted. Orders are orders that used that store&apos;s code.
+          ) : null}
+          <p className="mt-4 text-xs leading-4 text-[#64717a]">
+            Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. Repeat clicks from the same browser within 30 minutes and link previews are not counted. Orders are orders that used that link&apos;s code.
           </p>
-        </div>
+        </>
       )}
     </section>
   );

@@ -67,3 +67,25 @@ export const LINK_LABELS = {
   health: { label: "Peptides", domain: "iqonhealth.com" },
   daily: { label: "Supplements & Skincare", domain: "iqondaily.com" },
 } as const;
+
+/** Counts per window as IQON Health returns them (New York days). */
+export type WindowCounts = { today: number; d7: number; d30: number; all: number };
+export type LinkPeriod = keyof WindowCounts;
+
+/** The one period switcher (owner steer 2026-12-16): Today / 7 days / 30 days / All time drives every number shown. */
+export const LINK_PERIODS: readonly { key: LinkPeriod; label: string }[] = [
+  { key: "today", label: "Today" },
+  { key: "d7", label: "7 days" },
+  { key: "d30", label: "30 days" },
+  { key: "all", label: "All time" },
+];
+export const DEFAULT_LINK_PERIOD: LinkPeriod = "d30";
+
+export const isWindowCounts = (v: unknown): v is WindowCounts =>
+  !!v && typeof v === "object" && LINK_PERIODS.every((p) => Number.isFinite((v as Record<string, unknown>)[p.key]));
+
+/** Orders per click as "9.1%" (one decimal); null when there were no clicks. Not capped: several orders per click is a real reading. */
+export function conversionPercent(clicks: number, orders: number): string | null {
+  if (!(clicks > 0)) return null;
+  return `${((orders / clicks) * 100).toFixed(1)}%`;
+}

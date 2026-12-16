@@ -176,6 +176,22 @@ describe("relayed read of the counters", () => {
     expect(post.status).not.toBe(200);
     expect(calls).toHaveLength(1);
   });
+  it("GET /api/affiliates/admin/link-clicks is relayed with its query string (period, CSV export); POST is not", async () => {
+    const { relayAffiliateRequest } = await import("../../lib/affiliates/shared-relay");
+    const env = { NODE_ENV: "production", SHARED_AFFILIATE_HEALTH_ORIGIN: "https://health.test", SHARED_AFFILIATE_PORTAL_ORIGIN: "https://body.test", SHARED_AFFILIATE_RELAY_SECRET: "synthetic-test-credential-at-least-32" };
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const fetcher = async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init });
+      return new Response("Affiliate,Code\n", { status: 200, headers: { "content-type": "text/csv" } });
+    };
+    const res = await relayAffiliateRequest(new Request("https://body.test/api/affiliates/admin/link-clicks?format=csv&period=d30", { headers: { cookie: "iqon_affiliate_wp_jwt=fixture" } }), { env, fetch: fetcher });
+    expect(res.status).toBe(200);
+    expect(calls[0].url).toBe("https://health.test/api/affiliates/admin/link-clicks?format=csv&period=d30");
+    expect(new Headers(calls[0].init?.headers).get("cookie")).toBe("iqon_affiliate_wp_jwt=fixture");
+    const post = await relayAffiliateRequest(new Request("https://body.test/api/affiliates/admin/link-clicks", { method: "POST", headers: { origin: "https://body.test" }, body: "{}" }), { env, fetch: fetcher });
+    expect(post.status).not.toBe(200);
+    expect(calls).toHaveLength(1);
+  });
   it("the proxy ?code= capture reports with source 'query' (wired)", async () => {
     // Wiring check only: the proxy passes source 'query'; with no relay configured the report sends nothing.
     const src = await import("node:fs").then((fs) => fs.readFileSync("proxy.ts", "utf8"));

@@ -79,9 +79,18 @@ read in memory to skip bots. Health stores one counter per affiliate, New York d
 ## Dashboard
 
 `components/affiliates/SupplementsCode.tsx` shows "Your Supplements & Skincare link" (owner label, Dec 16) with a Copy button once the Daily code is confirmed active.
-`components/affiliates/LinkClicksCard.tsx` shows clicks on both links (IQON Health and IQON Daily) and the orders that used
-each code, today / 7 days / 30 days / all time, read through the relayed `GET /api/affiliates/link-clicks`. The admin roster
-has a Clicks column (all-time total, Health / Daily split) from the `linkClicks` field of the relayed roster read.
+`components/affiliates/LinkClicksCard.tsx` is the "Your links" section (owner steer 2, Dec 16): one period switcher (Today /
+7 days / 30 days / All time, default 30 days; `components/affiliates/shared/LinkClicksPeriod.tsx`), a summary row of total
+clicks and orders across both links, then one card per link with the same anatomy (label "Peptides" or "Supplements &
+Skincare", domain as muted text, truncating link field with Copy / Copied, that link's clicks and orders for the period and
+one conversion line), read through the relayed `GET /api/affiliates/link-clicks`. Any number that cannot be read says
+"Not available". The admin roster's Clicks column shows the all-time total only, linked to that affiliate's row in the
+admin Link clicks view (`/affiliates/admin/link-clicks`, sidebar item next to Affiliates; steer 3): totals for the period,
+the same switcher, search, a sortable table from 1024px (compact cards on phones) with Peptides clicks, Supplements &
+Skincare clicks, total clicks, orders and conversion per affiliate, 50 per page, and Export CSV. Its data is the relayed
+`GET /api/affiliates/admin/link-clicks` (`?format=csv&period=` for the export; `lib/affiliates/shared-route-allowlist.ts`),
+which IQON Health answers with the same two queries as the affiliate dashboard, admin session only (401 / 403 enforced
+there). The relay never reflects `Content-Disposition`, so the export anchor carries its own `download` name.
 
 ## Configuration (owner action at deploy)
 
@@ -103,7 +112,7 @@ stay deployed there before this storefront reports; if Health is older, reports 
 - `tests/ui/affiliate-links.test.ts`: capture rules, cookie attributes, open redirects, proxy `?code=`, read-only lookup (vitest, CI).
 - `tests/ui/affiliate-link-clicks.test.ts`: which landings are reported, repeat cookie, bots/HEAD/prefetch, the signed
   report (headers, HMAC, no visitor data, timeout, never throws), relayed read (vitest, CI).
-- `tests/ui/affiliate-link-clicks-ui.test.ts`: dashboard clicks card (both links, unavailable states) and roster column.
+- `tests/ui/affiliate-link-clicks-ui.test.ts`: dashboard "Your links" card (period switcher, summary, per-link clicks / orders / conversion, unavailable states), roster Clicks column and the admin Link clicks view.
 - `tests/cart-routes.test.mjs`: pre-apply through the existing path, once, identical to typing; customer override; bundle parity;
   silent drop; malformed cookie; Shopify failure (node:test, CI step "Storefront cart routes").
 - `tests/affiliates/affiliate-link-attribution.test.ts`: order carries the code once; real-Postgres credit exactly once (CI).

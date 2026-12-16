@@ -28,7 +28,6 @@ import {
   formatCurrency,
   formatShortDate,
 } from "@/components/affiliates/shared/ui";
-import { LINK_LABELS } from "@/lib/affiliate-link-clicks";
 
 interface BankInfo {
   accountHolder?: string;
@@ -266,7 +265,7 @@ export default function AdminAffiliatesPage() {
                       </span>
                     </td>
                     <td className="py-4 px-4 text-right font-sans" data-testid="roster-link-clicks">
-                      <LinkClicksCell clicks={a.linkClicks} />
+                      <LinkClicksCell id={a.id} clicks={a.linkClicks} />
                     </td>
                     <td className="py-4 px-4 text-right font-sans text-[#64717a]">
                       {a.stats.totalOrders}
@@ -327,8 +326,8 @@ export default function AdminAffiliatesPage() {
   );
 }
 
-/** All-time clicks on both share links, split per link by what it sells (LINK_LABELS). */
-function LinkClicksCell({ clicks }: { clicks: AffiliateRow["linkClicks"] }) {
+/** All-time clicks on both share links as one total, linked to that affiliate's row in the Link clicks view. */
+function LinkClicksCell({ id, clicks }: { id: string; clicks: AffiliateRow["linkClicks"] }) {
   if (!clicks) {
     return (
       <span className="text-xs text-[#64717a]" title="Click counts are not available right now">
@@ -337,15 +336,14 @@ function LinkClicksCell({ clicks }: { clicks: AffiliateRow["linkClicks"] }) {
     );
   }
   return (
-    <span className="inline-flex flex-col items-end leading-tight">
-      <span className="block">{clicks.total.toLocaleString("en-US")}</span>
-      <span className="block text-[10px] text-[#64717a] whitespace-nowrap" data-link="health">
-        {LINK_LABELS.health.label} {clicks.health.toLocaleString("en-US")}
-      </span>
-      <span className="block text-[10px] text-[#64717a] max-w-[6.5rem] text-right" data-link="daily">
-        {LINK_LABELS.daily.label} {clicks.daily.toLocaleString("en-US")}
-      </span>
-    </span>
+    <Link
+      href={`/affiliates/admin/link-clicks?affiliate=${encodeURIComponent(id)}`}
+      onClick={(e) => e.stopPropagation()}
+      title="Open in Link clicks"
+      className="font-mono tabular-nums text-[#20282c] underline decoration-[#20282c]/20 underline-offset-4 hover:decoration-[#20282c]"
+    >
+      {clicks.total.toLocaleString("en-US")}
+    </Link>
   );
 }
 
