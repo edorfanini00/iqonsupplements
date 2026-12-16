@@ -3,7 +3,7 @@
 // today / 7 / 30 days / all time, clicks and code orders) and the admin roster Clicks column. Synthetic data.
 import { afterEach, expect, it, vi } from "vitest";
 import React from "react";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { LinkClicksCard } from "../../components/affiliates/LinkClicksCard";
 import AffiliatesPage from "../../app/affiliates/admin/affiliates/page";
 
@@ -20,9 +20,9 @@ const payload = {
   daily: { code: "GRACIE10", url: "https://www.iqondaily.com/r/GRACIE10", clicks: counts(1, 5, 12, 1234), orders: null },
 };
 const cells = (testId: string, measure: string) =>
-  Array.from(screen.getByTestId(testId).querySelectorAll(`td[data-measure="${measure}"]`)).map((td) => [td.getAttribute("data-window"), td.textContent]);
+  Array.from(screen.getByTestId(testId).querySelectorAll(`[data-measure="${measure}"]`)).map((el) => [el.getAttribute("data-window"), el.textContent]);
 
-it("dashboard card: reads the relayed counters once and shows both links with clicks and orders per window", async () => {
+it("dashboard card: one card per link named by what it sells, Copy, then clicks and orders per window", async () => {
   const fetcher = vi.fn(async () => Response.json(payload));
   vi.stubGlobal("fetch", fetcher);
   render(React.createElement(LinkClicksCard));
@@ -32,11 +32,25 @@ it("dashboard card: reads the relayed counters once and shows both links with cl
   expect(cells("link-clicks-health", "clicks")).toEqual([["today", "2"], ["d7", "9"], ["d30", "31"], ["all", "120"]]);
   expect(cells("link-clicks-health", "orders")).toEqual([["today", "0"], ["d7", "1"], ["d30", "4"], ["all", "11"]]);
   expect(cells("link-clicks-daily", "clicks")).toEqual([["today", "1"], ["d7", "5"], ["d30", "12"], ["all", "1,234"]]);
-  // Unavailable orders say "Not available" across the windows: never a fake 0, never a dash.
-  expect(cells("link-clicks-daily", "orders")).toEqual([[null, "Not available"]]);
-  expect(within(screen.getByTestId("link-clicks-daily")).getByText("Not available")).toBeTruthy();
+  // Unavailable orders are named once: never a fake 0, never a dash.
+  expect(cells("link-clicks-daily", "orders")).toEqual([[null, "Orders are not available right now."]]);
   expect(screen.getByTestId("link-clicks-card").textContent).not.toMatch(/[\u2013\u2014]/);
-  expect(screen.getByText("https://www.iqondaily.com/r/GRACIE10")).toBeTruthy();
+  // Owner steer: "Peptides" (iqonhealth.com) and "Supplements & Skincare" (iqondaily.com), not brand names.
+  const health = screen.getByTestId("link-clicks-health");
+  const daily = screen.getByTestId("link-clicks-daily");
+  expect(health.querySelector("h3")?.textContent).toBe("Peptides");
+  expect(health.textContent).toContain("iqonhealth.com");
+  expect(daily.querySelector("h3")?.textContent).toBe("Supplements & Skincare");
+  expect(screen.getByTestId("link-clicks-card").textContent).not.toMatch(/IQON (Health|Daily)/);
+  expect(screen.getByLabelText("Your Supplements & Skincare link").textContent).toBe("iqondaily.com/r/GRACIE10");
+  // Tiles: 2 x 2 on a phone, 4 across from sm; each reads "<n> clicks / <n> orders".
+  expect(health.querySelector('[data-window="d30"]')?.textContent).toBe("30 days31 clicks4 orders");
+  expect(health.querySelector("dl")?.className).toContain("grid-cols-2 sm:grid-cols-4");
+  const writeText = vi.fn(async () => undefined);
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  fireEvent.click(screen.getByRole("button", { name: "Copy Supplements & Skincare link" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://www.iqondaily.com/r/GRACIE10"));
+  expect(await screen.findByText("Copied")).toBeTruthy();
 });
 
 it("dashboard card: no confirmed Daily code yet -> Health link only, with a pending note; failure -> unavailable, no zeros", async () => {
@@ -49,10 +63,10 @@ it("dashboard card: no confirmed Daily code yet -> Health link only, with a pend
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 503 })));
   render(React.createElement(LinkClicksCard));
   expect(await screen.findByText("Clicks are not available right now.")).toBeTruthy();
-  expect(screen.getByTestId("link-clicks-card").querySelectorAll("td")).toHaveLength(0);
+  expect(screen.getByTestId("link-clicks-card").querySelectorAll("[data-measure]")).toHaveLength(0);
 });
 
-it("admin roster: Clicks column shows all-time total with the Health / Daily split, n/a when unavailable", async () => {
+it("admin roster: Clicks column shows all-time total split Peptides / Supplements & Skincare, n/a when unavailable", async () => {
   const row = (id: string, promoCode: string, linkClicks: unknown) => ({
     id, firstName: "Synthetic", lastName: id, email: `${id}@local.invalid`, phone: "", promoCode, status: "active",
     commissionRate: 0.2, recurringCommissionRate: 0.1, couponRate: 0.15, supplementsCommissionRate: null, skincareCommissionRate: null,
@@ -67,5 +81,5 @@ it("admin roster: Clicks column shows all-time total with the Health / Daily spl
   render(React.createElement(AffiliatesPage));
   const clickCells = await screen.findAllByTestId("roster-link-clicks");
   expect(screen.getByRole("columnheader", { name: "Clicks" })).toBeTruthy();
-  expect(clickCells.map((c) => c.textContent)).toEqual(["1,234H 1,200 · D 34", "n/a", "n/a"]);
+  expect(clickCells.map((c) => c.textContent)).toEqual(["1,234Peptides 1,200Supplements & Skincare 34", "n/a", "n/a"]);
 });

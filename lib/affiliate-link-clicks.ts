@@ -20,9 +20,10 @@ export function linkClickSeenCookieOptions(secure: boolean) {
  * Link-preview fetchers, crawlers and HTTP libraries. A message app that unfurls a pasted link requests it once per
  * chat without any person clicking. In-app browsers (Instagram, TikTok, Snapchat, Pinterest, Facebook) are people and
  * count; their preview fetchers carry "bot", "preview" or facebookexternalhit.
+ * (?<!cu): CUBOT phones ("Android 11; CUBOT X30") are people.
  */
 export const BOT_USER_AGENT_RE =
-  /bot\b|bot\/|crawler|spider|crawling|preview|facebookexternalhit|facebot|meta-externalagent|twitterbot|slackbot|slack-imgproxy|discordbot|whatsapp|telegrambot|linkedinbot|skypeuripreview|embedly|redditbot|vkshare|applebot|googlebot|google-inspectiontool|adsbot|bingbot|bingpreview|baiduspider|duckduckbot|line-poker|kakaotalk-scrap|iframely|outbrain|quora link preview|nuzzel|bitlybot|w3c_validator|headlesschrome|lighthouse|curl\/|wget\/|python-requests|python-urllib|aiohttp|go-http-client|java\/|okhttp|axios\/|node-fetch|undici|libwww-perl|httpclient|postman/i;
+  /(?<!cu)bot\b|bot\/|crawler|spider|crawling|preview|facebookexternalhit|facebot|meta-externalagent|twitterbot|slackbot|slack-imgproxy|discordbot|whatsapp|telegrambot|linkedinbot|skypeuripreview|embedly|redditbot|vkshare|applebot|googlebot|google-inspectiontool|adsbot|bingbot|bingpreview|baiduspider|duckduckbot|line-poker|kakaotalk-scrap|iframely|outbrain|quora link preview|nuzzel|bitlybot|w3c_validator|headlesschrome|lighthouse|curl\/|wget\/|python-requests|python-urllib|aiohttp|go-http-client|java\/|okhttp|axios\/|node-fetch|undici|libwww-perl|httpclient|postman/i;
 
 export type ClickRequestLike = { method: string; headers: { get(name: string): string | null } };
 
@@ -56,3 +57,13 @@ export function readCookie(header: string | null, name: string): string | undefi
   }
   return undefined;
 }
+
+/**
+ * Owner wording (steer 2026-12-16): the two share links are named by what they
+ * sell, not by brand, wherever affiliates or staff see links and clicks. The
+ * domain stays as small secondary text. Same labels as IQON Health.
+ */
+export const LINK_LABELS = {
+  health: { label: "Peptides", domain: "iqonhealth.com" },
+  daily: { label: "Supplements & Skincare", domain: "iqondaily.com" },
+} as const;

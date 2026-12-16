@@ -28,6 +28,7 @@ import {
   formatCurrency,
   formatShortDate,
 } from "@/components/affiliates/shared/ui";
+import { LINK_LABELS } from "@/lib/affiliate-link-clicks";
 
 interface BankInfo {
   accountHolder?: string;
@@ -326,7 +327,7 @@ export default function AdminAffiliatesPage() {
   );
 }
 
-/** All-time clicks on both share links, split IQON Health (H) / IQON Daily (D). */
+/** All-time clicks on both share links, split per link by what it sells (LINK_LABELS). */
 function LinkClicksCell({ clicks }: { clicks: AffiliateRow["linkClicks"] }) {
   if (!clicks) {
     return (
@@ -336,10 +337,13 @@ function LinkClicksCell({ clicks }: { clicks: AffiliateRow["linkClicks"] }) {
     );
   }
   return (
-    <span title={`IQON Health link ${clicks.health}, IQON Daily link ${clicks.daily}`}>
+    <span className="inline-flex flex-col items-end leading-tight">
       <span className="block">{clicks.total.toLocaleString("en-US")}</span>
-      <span className="block text-[10px] text-[#64717a] whitespace-nowrap">
-        H {clicks.health.toLocaleString("en-US")} · D {clicks.daily.toLocaleString("en-US")}
+      <span className="block text-[10px] text-[#64717a] whitespace-nowrap" data-link="health">
+        {LINK_LABELS.health.label} {clicks.health.toLocaleString("en-US")}
+      </span>
+      <span className="block text-[10px] text-[#64717a] max-w-[6.5rem] text-right" data-link="daily">
+        {LINK_LABELS.daily.label} {clicks.daily.toLocaleString("en-US")}
       </span>
     </span>
   );

@@ -74,6 +74,13 @@ describe("which landings count", () => {
       if (method === "GET") expect(cookies.some((c) => c.startsWith("iqon_affiliate_code=GRACIE10;"))).toBe(true);
     }
   });
+  it("bot rule: crawlers ending in 'bot' are skipped, a CUBOT phone is a person (review T31 #8)", () => {
+    const get = (ua: string) => new Request(`${ORIGIN}/r/GRACIE10`, { headers: { "user-agent": ua, "sec-fetch-dest": "document" } });
+    expect(isCountableClick(get("Mozilla/5.0 (Linux; Android 11; CUBOT X30) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"))).toBe(true);
+    for (const ua of ["Mozilla/5.0 (compatible; Googlebot/2.1)", "Slackbot-LinkExpanding 1.0", "Mozilla/5.0 (compatible; YandexBot/3.0)", "Some Crawler bot"]) {
+      expect(isCountableClick(get(ua)), ua).toBe(false);
+    }
+  });
   it("a reporter that throws never breaks the landing", async () => {
     const response = await captureAffiliateLink(new Request(`${ORIGIN}/r/GRACIE10`, { headers: BROWSER }), "GRACIE10", "/collections/all", lookup, {
       report: () => {
