@@ -27,6 +27,8 @@ const admin = vi.fn(async (_query: string, variables: Record<string, unknown>) =
 const lookup = (raw: unknown) => lookupAffiliateCode(raw, admin as never, () => true);
 const capture = (path: string, code: unknown, to: unknown, origin = ORIGIN) => captureAffiliateLink(new Request(`${origin}${path}`), code, to, lookup);
 const setCookie = (response: Response) => response.headers.get("set-cookie");
+// Dot-segment and backslash forms that pass a raw-prefix check but normalize to the protocol-relative "//evil.com".
+const NORMALIZED_OPEN_REDIRECTS = ["/.//evil.com", "/%2e//evil.com/login", "/x/..//evil.com", "/x/..\\/evil.com", "/.\\\\evil.com", "/./\\evil.com"];
 
 afterEach(() => { admin.mockClear(); });
 
@@ -44,6 +46,10 @@ describe("pure helpers", () => {
     expect(safeReturnPath("/checkout")).toBe("/checkout");
     for (const bad of ["https://evil.example", "//evil.example/x", "/\\evil.example", "javascript:alert(1)", "/api/cart", "/account/callback", "/affiliates/dashboard", "/r/OTHER10", "/_next/data", "/x\u0000y", "products", undefined, 3])
       expect(safeReturnPath(bad)).toBe("/");
+    for (const bad of NORMALIZED_OPEN_REDIRECTS) expect(safeReturnPath(bad), bad).toBe("/");
+    // Dot segments that stay on this origin still collapse to a normal storefront path.
+    expect(safeReturnPath("/products/../collections/all")).toBe("/collections/all");
+    expect(safeReturnPath("/%2Fevil.com")).toBe("/%2Fevil.com");
   });
   it("judges a Shopify discount node by ownership and ACTIVE status", () => {
     expect(evaluateAffiliateDiscount("GRACIE10", discounts.GRACIE10 as never)).toEqual({ valid: true, code: "GRACIE10" });
@@ -103,11 +109,16 @@ describe("capture", () => {
       expect(setCookie(response)).toBeNull();
     }
   });
-  it("rejects open redirects: absolute, protocol-relative, backslash and API targets land on the home page", async () => {
-    for (const to of ["https://evil.example", "//evil.example", "/\\evil.example", "javascript:alert(1)", "/api/cart"]) {
+  it("rejects open redirects: absolute, protocol-relative, backslash, dot-segment and API targets land on the home page", async () => {
+    for (const to of ["https://evil.example", "//evil.example", "/\\evil.example", "javascript:alert(1)", "/api/cart", ...NORMALIZED_OPEN_REDIRECTS]) {
       const response = await capture("/r/gracie10", "gracie10", to);
-      expect(response.headers.get("location")).toBe(`${ORIGIN}/`);
+      expect(response.headers.get("location"), to).toBe(`${ORIGIN}/`);
       expect(setCookie(response)).toMatch(/^iqon_affiliate_code=GRACIE10;/);
+    }
+    for (const to of NORMALIZED_OPEN_REDIRECTS) {
+      const response = await capture("/r/notacode", "notacode", to);
+      expect(response.headers.get("location"), to).toBe(`${ORIGIN}/`);
+      expect(setCookie(response)).toBeNull();
     }
   });
   it("last valid link wins; a later invalid link leaves the stored code alone", async () => {
@@ -158,6 +169,22 @@ describe("route and proxy with the real Admin adapter", () => {
     expect(setCookie(response)).toMatch(/^iqon_affiliate_code=GRACIE10;.*HttpOnly/i);
     expect(graphqlCalls()).toHaveLength(1);
     expect(new Headers(graphqlCalls()[0].init.headers).get("x-shopify-access-token")).toBe("synthetic-token");
+  });
+  it("/r/<CODE>?to= with a dot-segment or backslash bypass stays on this origin, for valid and invalid codes alike", async () => {
+    for (const to of NORMALIZED_OPEN_REDIRECTS) {
+      for (const [code, cookie] of [["GRACIE10", /^iqon_affiliate_code=GRACIE10;/], ["NOTACODE", null]] as const) {
+        const url = new URL(`${ORIGIN}/r/${code}`);
+        url.searchParams.set("to", to);
+        const response = await shareLink(new Request(url), { params: Promise.resolve({ code }) });
+        expect(response.status, `${code} ${to}`).toBe(302);
+        expect(response.headers.get("location"), `${code} ${to}`).toBe(`${ORIGIN}/`);
+        expect(new URL(response.headers.get("location")!).origin).toBe(ORIGIN);
+        if (cookie) expect(setCookie(response)).toMatch(cookie); else expect(setCookie(response)).toBeNull();
+      }
+    }
+    // The raw query string form (no percent-encoding of the slashes or backslashes) is rejected the same way.
+    const raw = await shareLink(new Request(`${ORIGIN}/r/GRACIE10?to=/x/..\\/evil.com`), { params: Promise.resolve({ code: "GRACIE10" }) });
+    expect(raw.headers.get("location")).toBe(`${ORIGIN}/`);
   });
   it("/r/<CODE> for a paused code lands normally without a cookie", async () => {
     const response = await shareLink(new Request(`${ORIGIN}/r/PAUSED10`), { params: Promise.resolve({ code: "PAUSED10" }) });

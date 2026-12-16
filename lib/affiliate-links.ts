@@ -24,6 +24,10 @@ const PLACEHOLDER_ORIGIN = "https://placeholder.invalid";
 /**
  * Same-origin landing path only. Absolute URLs, protocol-relative and backslash forms, control characters and the
  * API, account, affiliate portal and link paths themselves all fall back to the home page. A stray `code` query is removed.
+ *
+ * The checks run on the NORMALIZED parse, not only on the raw string: WHATWG parsing collapses dot segments and turns
+ * backslashes into slashes, so "/.//evil.com", "/%2e//evil.com", "/x/..//evil.com" and "/x/..\\/evil.com" all come out as
+ * the protocol-relative "//evil.com", which a later `new URL(path, origin)` would resolve to another host.
  */
 export function safeReturnPath(raw: unknown): string {
   if (typeof raw !== "string") return "/";
@@ -32,9 +36,14 @@ export function safeReturnPath(raw: unknown): string {
   let url: URL;
   try { url = new URL(value, PLACEHOLDER_ORIGIN); } catch { return "/"; }
   if (url.origin !== PLACEHOLDER_ORIGIN || url.username || url.password) return "/";
-  if (/^\/(api|account|affiliates|_next|r)(\/|$)/.test(url.pathname)) return "/";
+  const pathname = url.pathname;
+  if (!pathname.startsWith("/") || pathname.startsWith("//") || /[\\\u0000-\u001f\u007f]/.test(pathname)) return "/";
+  if (/^\/(api|account|affiliates|_next|r)(\/|$)/.test(pathname)) return "/";
   url.searchParams.delete("code");
-  return url.pathname + url.search;
+  const result = pathname + url.search;
+  // Belt and braces: the path we hand back must resolve to the same origin it is later joined with.
+  try { if (new URL(result, PLACEHOLDER_ORIGIN).origin !== PLACEHOLDER_ORIGIN) return "/"; } catch { return "/"; }
+  return result;
 }
 
 /** Cookie attributes for the stored code. HttpOnly: the browser never needs to read it, the cart server applies it. */
