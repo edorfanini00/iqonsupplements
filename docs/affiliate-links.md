@@ -78,7 +78,7 @@ read in memory to skip bots. Health stores one counter per affiliate, New York d
 
 ## Dashboard
 
-`components/affiliates/SupplementsCode.tsx` shows "Your IQON Daily link" with a Copy button once the Daily code is confirmed active.
+`components/affiliates/SupplementsCode.tsx` shows "Your Supplements & Skincare link" (owner label, Dec 16) with a Copy button once the Daily code is confirmed active.
 `components/affiliates/LinkClicksCard.tsx` shows clicks on both links (IQON Health and IQON Daily) and the orders that used
 each code, today / 7 days / 30 days / all time, read through the relayed `GET /api/affiliates/link-clicks`. The admin roster
 has a Clicks column (all-time total, Health / Daily split) from the `linkClicks` field of the relayed roster read.
