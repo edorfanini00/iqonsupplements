@@ -38,6 +38,7 @@ const imports = {
   "./legacy-redirects": redirectsUrl,
   // S8939: committed launch identity (its store differs from this fixture's store, so nothing qualifies here).
   "./skincare-launch": sourceModuleUrl("lib/skincare-launch.ts"),
+  "./affiliate-links": sourceModuleUrl("lib/affiliate-links.ts"),
 };
 const serverSource = compile("../lib/shopify.server.ts").replace(/from "([^"]+)"/g,
   (match, name) => imports[name] ? `from "${imports[name]}"` : match);

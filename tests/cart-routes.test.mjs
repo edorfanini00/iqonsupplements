@@ -38,6 +38,7 @@ const imports = {
   "./legacy-redirects": redirectsUrl,
   // S8939: committed launch identity (its store differs from this fixture's store, so nothing qualifies here).
   "./skincare-launch": sourceModuleUrl("lib/skincare-launch.ts"),
+  "./affiliate-links": sourceModuleUrl("lib/affiliate-links.ts"),
 };
 const serverSource = compile("../lib/shopify.server.ts").replace(/from "([^"]+)"/g,
   (match, name) => imports[name] ? `from "${imports[name]}"` : match);
@@ -441,4 +442,117 @@ test("two legacy formulas get the plural notice; legacy plus held skincare gets 
   const bag=await (await routes.getCartResponse()).json();
   assert.deepEqual(bag.items.map(i=>i.id),[fixtureProducts[0].handle]);
   assert.equal(bag.notice,"These skincare items are not available to order right now and have been removed from your bag. This earlier formula is not available to order. It has been removed from your bag.");
+});
+
+// Affiliate share links (docs/affiliate-links.md). The stored code (cookie set by /r/<CODE>) must reach the bag through
+// the same cartDiscountCodesUpdate mutation a typed code uses; Shopify alone prices it.
+const AFFILIATE_COOKIE = "iqon_affiliate_code";
+const discountOps = state => state.operations.filter(op => op === "IQONCartDiscounts").length;
+
+test("a linked code is applied through the same discount path as a typed code, once, and priced identically by Shopify", async t => {
+  // Flow 1: the customer types the code into the bag.
+  const typed = fixture(t, {plannedPolicy: true}); typed.bundles = true;
+  await add(fixtureProducts[0]); await add(fixtureProducts[1]);
+  const typedBag = await (await routes.mutateCartResponse(request({action: "discount", discountCodes: ["creator10"]}))).json();
+  // Flow 2: the same bag, with the code stored by the share link instead.
+  const linked = fixture(t, {plannedPolicy: true}); linked.bundles = true;
+  jar.set(AFFILIATE_COOKIE, "CREATOR10");
+  assert.equal((await add(fixtureProducts[0])).status, 200);
+  const bag = await (await add(fixtureProducts[1])).json();
+  assert.deepEqual(bag, typedBag, "identical snapshot: items, Shopify allocations, totals and the code list");
+  assert.deepEqual(bag.discountCodes, [{code: "CREATOR10", applicable: true}]);
+  assert.equal(discountOps(linked), 1, "attached once, after the first add created the bag");
+  assert.deepEqual(linked.cart.discountCodes, [{code: "CREATOR10", applicable: true}], "the Shopify cart handed to hosted checkout carries the code");
+  assert.equal((await routes.getCartResponse()).status, 200);
+  assert.equal(discountOps(linked), 1, "a later read does not re-send a code that is already on the bag");
+  assert.equal(jar.get(AFFILIATE_COOKIE), "CREATOR10");
+});
+
+test("bundle tiers stay Shopify's decision: a linked code sends exactly what typing it sends", async t => {
+  const typed = fixture(t, {plannedPolicy: true}); typed.bundles = true;
+  for (let i = 0; i < 3; i++) await add(fixtureProducts[0]);
+  const typedBag = await (await routes.mutateCartResponse(request({action: "discount", discountCodes: ["CREATOR10"]}))).json();
+  const typedSent = JSON.stringify(typed.cart.discountCodes.map(c => c.code));
+  const linked = fixture(t, {plannedPolicy: true}); linked.bundles = true;
+  jar.set(AFFILIATE_COOKIE, "CREATOR10");
+  let bag;
+  for (let i = 0; i < 3; i++) bag = await (await add(fixtureProducts[0])).json();
+  assert.deepEqual(bag, typedBag);
+  assert.equal(JSON.stringify(linked.cart.discountCodes.map(c => c.code)), typedSent);
+  assert.deepEqual(bag.lineDiscounts, typedBag.lineDiscounts); assert.deepEqual(bag.orderDiscounts, typedBag.orderDiscounts);
+});
+
+test("a stored code never touches an empty bag and is forgotten silently when Shopify will not apply it", async t => {
+  const state = fixture(t, {plannedPolicy: true});
+  jar.set(AFFILIATE_COOKIE, "RETIRED10");
+  assert.equal((await routes.getCartResponse()).status, 200);
+  assert.equal(discountOps(state), 0, "no bag, no discount mutation");
+  const response = await add(fixtureProducts[0]);
+  assert.equal(response.status, 200);
+  const bag = await response.json();
+  assert.deepEqual(bag.discountCodes, []);
+  assert.equal(bag.subtotal, 29);
+  assert.equal(bag.notice, undefined, "nothing is shown to the customer");
+  assert.equal(discountOps(state), 2, "one attempt, one restore");
+  assert.deepEqual(state.cart.discountCodes, []);
+  assert.equal(jar.get(AFFILIATE_COOKIE), "");
+  assert.equal(cookieOptions.get(AFFILIATE_COOKIE).maxAge, 0);
+  assert.equal(cookieOptions.get(AFFILIATE_COOKIE).httpOnly, true);
+  state.operations.length = 0;
+  await routes.getCartResponse();
+  assert.equal(discountOps(state), 0, "a forgotten link is not retried");
+});
+
+test("the customer stays in control: removing the linked code forgets it, typing another code keeps both listed", async t => {
+  const state = fixture(t);
+  jar.set(AFFILIATE_COOKIE, "SAVE10");
+  let bag = await (await add(fixtureProducts[0])).json();
+  assert.deepEqual(bag.discountCodes, [{code: "SAVE10", applicable: true}]);
+  // Typing ORDER5 (what the bag's form sends: existing codes plus the new one) keeps the stored code.
+  bag = await (await routes.mutateCartResponse(request({action: "discount", discountCodes: ["SAVE10", "order5"]}))).json();
+  assert.deepEqual(bag.discountCodes.map(c => c.code), ["SAVE10", "ORDER5"]);
+  assert.equal(jar.get(AFFILIATE_COOKIE), "SAVE10");
+  // Removing it (the bag's X button sends the list without it) forgets the link.
+  bag = await (await routes.mutateCartResponse(request({action: "discount", discountCodes: ["ORDER5"]}))).json();
+  assert.deepEqual(bag.discountCodes, [{code: "ORDER5", applicable: true}]);
+  assert.equal(jar.get(AFFILIATE_COOKIE), "");
+  const before = state.operations.length;
+  bag = await (await add(fixtureProducts[1])).json();
+  assert.deepEqual(bag.discountCodes, [{code: "ORDER5", applicable: true}], "a removed code does not come back on the next add");
+  assert.ok(!state.operations.slice(before).includes("IQONCartDiscounts"));
+  assert.equal((await routes.getCartResponse()).status, 200);
+  assert.ok(!state.operations.slice(before).includes("IQONCartDiscounts"));
+});
+
+test("a returning customer's existing bag receives the linked code on the next read and keeps it into checkout", async t => {
+  const state = fixture(t);
+  await add(fixtureProducts[0]);
+  assert.equal(discountOps(state), 0);
+  jar.set(AFFILIATE_COOKIE, "save10"); // lower-case cookie values are normalized like typed codes
+  const bag = await (await routes.getCartResponse()).json();
+  assert.deepEqual(bag.discountCodes, [{code: "SAVE10", applicable: true}]);
+  assert.equal(bag.subtotal, 26.1);
+  assert.equal(discountOps(state), 1);
+  const checkout = await routes.checkoutResponse(request({}, "checkout"));
+  assert.equal(checkout.status, 200);
+  assert.deepEqual(state.cart.discountCodes, [{code: "SAVE10", applicable: true}]);
+  assert.ok(!state.operations.slice(-1).includes("IQONCartDiscounts"), "checkout reads the bag; it never mutates it");
+});
+
+test("a malformed cookie value is ignored and a Shopify failure while attaching never breaks the bag", async t => {
+  const state = fixture(t);
+  jar.set(AFFILIATE_COOKIE, "not a code");
+  let bag = await (await add(fixtureProducts[0])).json();
+  assert.deepEqual(bag.discountCodes, []); assert.equal(discountOps(state), 0);
+  jar.set(AFFILIATE_COOKIE, "SAVE10");
+  const realFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (JSON.parse(options.body).query.includes("IQONCartDiscounts")) return Response.json({data: {cartDiscountCodesUpdate: {cart: null, userErrors: [{message: "Synthetic outage"}]}}});
+    return realFetch(url, options);
+  });
+  const response = await add(fixtureProducts[1]);
+  assert.equal(response.status, 200);
+  bag = await response.json();
+  assert.equal(bag.count, 2); assert.deepEqual(bag.discountCodes, []);
+  assert.equal(jar.get(AFFILIATE_COOKIE), "SAVE10", "a transient failure keeps the link for the next request");
 });

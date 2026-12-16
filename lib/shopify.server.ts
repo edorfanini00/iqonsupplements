@@ -10,6 +10,7 @@ import { isComingSoon, SKINCARE_COMING_SOON } from "./commerce-policy";
 import { CATALOG_QUERY, CART_QUERY, CHECKOUT_CONSENT_QUERY, CART_CREATE, CART_ADD, CART_UPDATE, CART_REMOVE, CART_DISCOUNTS } from "./shopify-operations";
 import { CommerceError, shopifyConfig, shopifyRequest, mapProduct, publicCart, sameOrigin, validQuantity, validDiscountCodes, type LineAllowance, type ShopifyCart, type ShopifyConfig, type ShopifyProduct } from "./shopify";
 import { isRetiredProductHandle } from "./legacy-redirects";
+import { AFFILIATE_CODE_COOKIE, affiliateCodeApplied, codesWithAffiliate, normalizeAffiliateCode } from "./affiliate-links";
 
 // Standard server environment variables work on Vercel and on the retained
 // Worker target with nodejs_compat_populate_process_env enabled.
@@ -67,6 +68,26 @@ async function cartId() {return (await cookies()).get(CART_COOKIE)?.value;}
 async function setCartId(id:string,request:Request) {
   (await cookies()).set(CART_COOKIE,id,{httpOnly:true,secure:new URL(request.url).protocol==="https:",sameSite:"lax",path:"/",maxAge:60*60*24*10});
 }
+// Affiliate share links (docs/affiliate-links.md): the verified code stored by /r/<CODE> joins the bag through the
+// same cartDiscountCodesUpdate path as a typed code. Shopify prices it; nothing here computes or changes an amount.
+async function affiliateCode() {return normalizeAffiliateCode((await cookies()).get(AFFILIATE_CODE_COOKIE)?.value);}
+async function forgetAffiliateCode(request?:Request) {
+  (await cookies()).set(AFFILIATE_CODE_COOKIE,"",{httpOnly:true,secure:!request||new URL(request.url).protocol==="https:",sameSite:"lax",path:"/",maxAge:0});
+}
+async function withAffiliateCode(cart:ShopifyCart|null,allowed:LineAllowance,request?:Request):Promise<ShopifyCart|null> {
+  const code=await affiliateCode();
+  if(!code||!cart?.totalQuantity) return cart;
+  const codes=codesWithAffiliate(cart,code);
+  if(!codes) return cart;
+  try {
+    const applied=await mutate(CART_DISCOUNTS,{cartId:cart.id,discountCodes:codes},allowed);
+    if(affiliateCodeApplied(applied.cart,code)) return applied.cart;
+    // Shopify declined it (deactivated, or another order code already wins): restore the bag and forget the link silently.
+    const restored=await mutate(CART_DISCOUNTS,{cartId:cart.id,discountCodes:codes.filter(c=>c!==code)},allowed);
+    await forgetAffiliateCode(request);
+    return restored.cart;
+  } catch {return cart;}
+}
 async function readCart(visitorConsent?:VisitorConsent):Promise<ShopifyCart|null> {
   const settings=config();
   if(!settings) throw new CommerceError("Orders are not open yet.",503);
@@ -120,8 +141,8 @@ async function removeUpcomingProducts(cart:ShopifyCart|null,q:SkincareQualificat
 const skincareNotice="These skincare items are not available to order right now and have been removed from your bag.";
 const legacyNotice=(count:number)=>count===1?"This earlier formula is not available to order. It has been removed from your bag.":"These earlier formulas are not available to order. They have been removed from your bag.";
 const retiredNotice="Colon Gentle Cleanse has been discontinued and was removed from your bag. Gut Health replaces it.";
-export async function getCartResponse() {
-  try {const raw=await readCart();const q=await qualificationFor(raw);const {cart,removed,notices}=await removeUpcomingProducts(raw,q);return Response.json({...publicCart(cart,allowance(q)),...(removed?{notice:notices.join(" ")}:{})},{headers:responseHeaders});}catch(error){return fail(error);}
+export async function getCartResponse(request:Request) {
+  try {const raw=await readCart();const q=await qualificationFor(raw);const {cart,removed,notices}=await removeUpcomingProducts(raw,q);const current=await withAffiliateCode(cart,allowance(q),request);return Response.json({...publicCart(current,allowance(q)),...(removed?{notice:notices.join(" ")}:{})},{headers:responseHeaders});}catch(error){return fail(error);}
 }
 export async function mutateCartResponse(request:Request) {
   try {
@@ -177,6 +198,11 @@ export async function mutateCartResponse(request:Request) {
       result=await mutate(CART_DISCOUNTS,{cartId:current.id,discountCodes},allowed);
     } else throw new CommerceError("Invalid request.",400);
     current=result.cart!;
+    if(input.action==="discount") {
+      // The customer's own code list wins: leaving the stored code out means the link no longer re-applies it.
+      const code=await affiliateCode();
+      if(code&&!current.discountCodes?.some(d=>d.code.toUpperCase()===code)) await forgetAffiliateCode(request);
+    } else current=(await withAffiliateCode(current,allowed,request))??current;
     const snapshot=publicCart(current,allowed);
     await setCartId(current.id,request);
     const notices=[...refreshed.notices,...(result.warnings?.map(w=>w.message)||[])];

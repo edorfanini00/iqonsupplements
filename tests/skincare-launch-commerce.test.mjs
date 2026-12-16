@@ -39,7 +39,7 @@ const imports = {
   "./catalog": dataUrl("export const products = [];"),
   "./merchandise": withPolicy("../lib/merchandise.ts"),
   "./shopify-operations": dataUrl(compile("../lib/shopify-operations.ts")),
-  "./shopify": withPolicy("../lib/shopify.ts"), "./legacy-redirects": redirectsUrl, "./skincare-launch": launchUrl,
+  "./shopify": withPolicy("../lib/shopify.ts"), "./legacy-redirects": redirectsUrl, "./skincare-launch": launchUrl, "./affiliate-links": sourceModuleUrl("lib/affiliate-links.ts"),
 };
 const routes = await import(dataUrl(compile("../lib/shopify.server.ts").replace(/from "([^"]+)"/g, (m, name) => imports[name] ? `from "${imports[name]}"` : m)));
 const launch = await import(launchUrl);
