@@ -7,11 +7,15 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { LinkClicksCard } from "../../components/affiliates/LinkClicksCard";
 import AffiliatesPage from "../../app/affiliates/admin/affiliates/page";
+// The admin page reads ?affiliate= through next/navigation so a client-side navigation highlights too.
+const nav = vi.hoisted(() => ({ search: "" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => new URLSearchParams(nav.search) }));
 import AdminLinkClicksPage from "../../app/affiliates/admin/link-clicks/page";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  nav.search = "";
 });
 
 const counts = (today: number, d7: number, d30: number, all: number) => ({ today, d7, d30, all });
@@ -59,11 +63,15 @@ it("dashboard card: one period switcher drives the summary and one card per link
   expect(health.textContent).toContain("iqonhealth.com");
   expect(daily.querySelector("h3")?.textContent).toBe("Supplements & Skincare");
   expect(screen.getByTestId("link-clicks-card").textContent).not.toMatch(/IQON (Health|Daily)/);
-  // Link field truncates; the code stays visible; the full URL is on the title and the clipboard.
+  // Link field: the domain part truncates when narrow (320), the code never shrinks; the full URL is on the title and the clipboard.
   const field = screen.getByLabelText("Your Supplements & Skincare link");
   expect(field.textContent).toBe("iqondaily.com/r/GRACIE10");
   expect(field.getAttribute("title")).toBe("https://www.iqondaily.com/r/GRACIE10");
-  expect(field.className).toContain("truncate");
+  const [prefix, code] = Array.from(field.children) as HTMLElement[];
+  expect(prefix.textContent).toBe("iqondaily.com/r/");
+  expect(prefix.className).toContain("truncate");
+  expect(code.textContent).toBe("GRACIE10");
+  expect(code.className).toContain("shrink-0");
   expect(screen.getByTestId("link-clicks-card").textContent).not.toMatch(/\b(YOUR LINKS|COPY LINK|TODAY|ALL TIME)\b/);
   const writeText = vi.fn(async () => undefined);
   Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
@@ -133,7 +141,7 @@ const rowNames = () => [...screen.getByTestId("admin-link-clicks-rows").querySel
 const total = (name: string) => screen.getByTestId(`link-clicks-total-${name}`).querySelector("[data-measure]")?.textContent;
 
 it("admin Link clicks view: totals, one row per affiliate (sorted, searchable, zero-click last), phone cards, CSV export for the period", async () => {
-  window.history.replaceState(null, "", "/affiliates/admin/link-clicks?affiliate=aff-1");
+  nav.search = "affiliate=aff-1";
   Element.prototype.scrollIntoView = vi.fn();
   const fetcher = vi.fn(async () => Response.json(adminPayload));
   vi.stubGlobal("fetch", fetcher);
@@ -167,4 +175,32 @@ it("admin Link clicks view: totals, one row per affiliate (sorted, searchable, z
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 403 })));
   render(React.createElement(AdminLinkClicksPage));
   expect((await screen.findByRole("alert")).textContent).toContain("not available right now");
+});
+
+it("admin Link clicks view: the search param arriving after the first render (client-side navigation from the roster) highlights, scrolls and jumps to the row's page", async () => {
+  const scroll = vi.fn();
+  Element.prototype.scrollIntoView = scroll;
+  const big = {
+    ...adminPayload,
+    affiliates: Array.from({ length: 120 }, (_, i) => adminEntry(`a${i}`, `Affiliate ${String(i).padStart(3, "0")}`, `CODE${i}`, null, [0, 0, 120 - i, 120 - i], [0, 0, 0, 0], [0, 0, 1, 1])),
+  };
+  const fetcher = vi.fn(async () => Response.json(big));
+  vi.stubGlobal("fetch", fetcher);
+  const view = render(React.createElement(AdminLinkClicksPage));
+  await screen.findByTestId("admin-link-clicks-rows");
+  expect(screen.getByTestId("admin-link-clicks-rows").querySelector("tr[data-highlight]")).toBeNull();
+  expect(scroll).not.toHaveBeenCalled();
+  // Next commits the new URL after the page is already mounted: useSearchParams re-renders with the id.
+  nav.search = "affiliate=a77";
+  view.rerender(React.createElement(AdminLinkClicksPage));
+  await waitFor(() => expect(screen.getByTestId("admin-link-clicks-rows").querySelector("tr[data-highlight]")?.getAttribute("data-affiliate")).toBe("a77"));
+  expect(screen.getByTestId("admin-link-clicks-pages").textContent).toContain("Showing 51 to 100 of 120");
+  await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+  // A second affiliate (back/forward) moves the highlight and scrolls again, once.
+  nav.search = "affiliate=a3";
+  view.rerender(React.createElement(AdminLinkClicksPage));
+  await waitFor(() => expect(screen.getByTestId("admin-link-clicks-rows").querySelector("tr[data-highlight]")?.getAttribute("data-affiliate")).toBe("a3"));
+  expect(screen.getByTestId("admin-link-clicks-pages").textContent).toContain("Showing 1 to 50 of 120");
+  await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });

@@ -29,6 +29,12 @@ const asEntry = (v: unknown): LinkEntry | null => {
 
 /** "iqonhealth.com/r/CODE": the code stays visible on a phone; Copy takes the full URL. */
 const displayUrl = (url: string) => url.replace(/^https?:\/\/(www\.)?/, "");
+// The domain yields to the code when the field is narrow (320): the prefix truncates, the code never does.
+const displayParts = (url: string) => {
+  const shown = displayUrl(url);
+  const cut = shown.lastIndexOf("/") + 1;
+  return { prefix: shown.slice(0, cut), code: shown.slice(cut) };
+};
 
 /** Sum one window across the shown links; null when any shown link's counter could not be read. */
 function sumWindow(entries: (WindowCounts | null)[], period: LinkPeriod): number | null {
@@ -64,8 +70,9 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
       <h3 className="text-sm font-medium leading-5 text-[#20282c]">{label}</h3>
       <p className="mt-1 text-xs leading-4 text-[#64717a]">{domain}</p>
       <div className="mt-5 flex items-center gap-3">
-        <p aria-label={`Your ${label} link`} title={entry.url} className="min-w-0 flex-1 truncate rounded-md border border-[#20282c]/10 bg-white px-3.5 py-2.5 font-mono text-xs leading-5 text-[#20282c]">
-          {displayUrl(entry.url)}
+        <p aria-label={`Your ${label} link`} title={entry.url} className="flex min-w-0 flex-1 rounded-md border border-[#20282c]/10 bg-white px-3.5 py-2.5 font-mono text-xs leading-5 text-[#20282c]">
+          <span className="min-w-0 truncate">{displayParts(entry.url).prefix}</span>
+          <span className="shrink-0">{displayParts(entry.url).code}</span>
         </p>
         <button
           type="button"

@@ -182,12 +182,21 @@ describe("relayed read of the counters", () => {
     const calls: { url: string; init?: RequestInit }[] = [];
     const fetcher = async (url: string | URL, init?: RequestInit) => {
       calls.push({ url: String(url), init });
-      return new Response("Affiliate,Code\n", { status: 200, headers: { "content-type": "text/csv" } });
+      return new Response("Affiliate,Code\n", { status: 200, headers: { "content-type": "text/csv", "content-disposition": 'attachment; filename="link-clicks-d30-2026-12-16.csv"', "x-upstream": "never" } });
     };
     const res = await relayAffiliateRequest(new Request("https://body.test/api/affiliates/admin/link-clicks?format=csv&period=d30", { headers: { cookie: "iqon_affiliate_wp_jwt=fixture" } }), { env, fetch: fetcher });
     expect(res.status).toBe(200);
     expect(calls[0].url).toBe("https://health.test/api/affiliates/admin/link-clicks?format=csv&period=d30");
     expect(new Headers(calls[0].init?.headers).get("cookie")).toBe("iqon_affiliate_wp_jwt=fixture");
+    // The CSV download keeps Health's filename (T32 R9); nothing else from upstream is reflected.
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="link-clicks-d30-2026-12-16.csv"');
+    expect(res.headers.get("x-upstream")).toBeNull();
+    // A filename outside the known shape, or any other path, is dropped.
+    const odd = async (url: string | URL, init?: RequestInit) => { calls.push({ url: String(url), init }); return new Response("{}", { status: 200, headers: { "content-disposition": 'attachment; filename="evil.html"' } }); };
+    expect((await relayAffiliateRequest(new Request("https://body.test/api/affiliates/admin/link-clicks?format=csv&period=d30", { headers: { cookie: "iqon_affiliate_wp_jwt=fixture" } }), { env, fetch: odd })).headers.get("content-disposition")).toBeNull();
+    const other = async (url: string | URL, init?: RequestInit) => { calls.push({ url: String(url), init }); return new Response("{}", { status: 200, headers: { "content-disposition": 'attachment; filename="link-clicks-d30-2026-12-16.csv"' } }); };
+    expect((await relayAffiliateRequest(new Request("https://body.test/api/affiliates/admin/export?type=orders", { headers: { cookie: "iqon_affiliate_wp_jwt=fixture" } }), { env, fetch: other })).headers.get("content-disposition")).toBeNull();
+    calls.length = 1;
     const post = await relayAffiliateRequest(new Request("https://body.test/api/affiliates/admin/link-clicks", { method: "POST", headers: { origin: "https://body.test" }, body: "{}" }), { env, fetch: fetcher });
     expect(post.status).not.toBe(200);
     expect(calls).toHaveLength(1);

@@ -14,7 +14,8 @@
  * the period never refetches. `?affiliate=<id>` highlights that affiliate's row
  * (the roster's total clicks link lands here).
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, MousePointerClick, Search } from "lucide-react";
 import { EmptyState, PageHeader } from "@/components/affiliates/shared/ui";
 import { formatCount, PeriodStat, PeriodSwitcher } from "@/components/affiliates/shared/LinkClicksPeriod";
@@ -105,16 +106,28 @@ function sortRows(rows: Row[], search: string, sort: Sort): Row[] {
 }
 
 export default function AdminLinkClicksPage() {
+  // useSearchParams needs a Suspense boundary for the static shell (same pattern as the admin orders page).
+  return (
+    <Suspense fallback={null}>
+      <AdminLinkClicksView />
+    </Suspense>
+  );
+}
+
+function AdminLinkClicksView() {
   const [data, setData] = useState<Payload | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [period, setPeriod] = useState<LinkPeriod>(DEFAULT_LINK_PERIOD);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<Sort>({ key: "totalClicks", dir: "desc" });
   const [page, setPage] = useState(0);
-  // The roster links here with ?affiliate=<id>. Rows only render after the fetch, so reading the URL at first render is hydration safe.
-  const [highlightId] = useState<string | null>(() => (typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("affiliate")));
-  const highlightRef = useRef<HTMLElement | null>(null);
-  const scrolledRef = useRef(false);
+  // The roster links here with ?affiliate=<id>. Read through the router so a client-side navigation
+  // (the roster's Link) highlights too, not only a hard load (T32 review B finding 1).
+  const highlightId = useSearchParams().get("affiliate");
+  // One ref per rendering: the phone card (below lg) and the table row (lg and up). Only one of them is laid out.
+  const highlightCardRef = useRef<HTMLElement | null>(null);
+  const highlightRowRef = useRef<HTMLElement | null>(null);
+  const scrolledFor = useRef<string | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -125,17 +138,20 @@ export default function AdminLinkClicksPage() {
         if (controller.signal.aborted) return;
         const affiliates = Array.isArray(body.affiliates) ? body.affiliates : [];
         setData({ ...body, affiliates });
-        // Open the page that holds the highlighted affiliate (default period, sort and no search at load).
-        if (highlightId) {
-          const index = sortRows(affiliates.map((a) => toRow(a, DEFAULT_LINK_PERIOD)), "", { key: "totalClicks", dir: "desc" }).findIndex((r) => r.id === highlightId);
-          if (index > 0) setPage(Math.floor(index / PAGE_SIZE));
-        }
       })
       .catch(() => {
         if (!controller.signal.aborted) setLoadError(true);
       });
     return () => controller.abort();
-  }, [highlightId]);
+  }, []);
+
+  // Open the page that holds the highlighted affiliate (default period, sort and no search at load),
+  // once the data is here and whenever the highlighted affiliate changes.
+  useEffect(() => {
+    if (!data || !highlightId) return;
+    const index = sortRows(data.affiliates.map((a) => toRow(a, DEFAULT_LINK_PERIOD)), "", { key: "totalClicks", dir: "desc" }).findIndex((r) => r.id === highlightId);
+    if (index > 0) setPage(Math.floor(index / PAGE_SIZE));
+  }, [data, highlightId]);
 
   const rows = useMemo(() => (data ? data.affiliates.map((a) => toRow(a, period)) : []), [data, period]);
 
@@ -157,12 +173,16 @@ export default function AdminLinkClicksPage() {
   const current = Math.min(page, pageCount - 1);
   const visible = sorted.slice(current * PAGE_SIZE, current * PAGE_SIZE + PAGE_SIZE);
 
-  // Scroll to the highlighted affiliate's row once it is on the page.
+  // Scroll to the highlighted affiliate's row once it is on the page (once per highlighted affiliate).
   useEffect(() => {
-    if (!data || scrolledRef.current || !highlightRef.current) return;
-    highlightRef.current.scrollIntoView({ block: "center" });
-    scrolledRef.current = true;
-  }, [data, highlightId]);
+    if (!data || !highlightId || scrolledFor.current === highlightId) return;
+    const rendered = [highlightCardRef.current, highlightRowRef.current].filter((el): el is HTMLElement => !!el);
+    // Scroll the one the viewport shows (a display:none row would not move the page); jsdom reports no rects, so fall back to the first.
+    const target = rendered.find((el) => el.getClientRects().length > 0) ?? rendered[0];
+    if (!target) return;
+    target.scrollIntoView({ block: "center" });
+    scrolledFor.current = highlightId;
+  }, [data, highlightId, current]);
 
   function toggleSort(key: SortKey) {
     setPage(0);
@@ -182,7 +202,7 @@ export default function AdminLinkClicksPage() {
             href={exportHref}
             download={`link-clicks-${period}.csv`}
             data-testid="link-clicks-export"
-            className="inline-flex items-center gap-2 glass-surface rounded-full px-4 py-2.5 text-xs font-medium text-[#20282c] hover:bg-white/80 transition-colors"
+            className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap glass-surface rounded-full px-4 py-2.5 text-xs font-medium text-[#20282c] hover:bg-white/80 transition-colors"
           >
             <Download className="h-3.5 w-3.5" />
             Export CSV
@@ -235,7 +255,7 @@ export default function AdminLinkClicksPage() {
             {visible.map((r) => (
               <li
                 key={r.id}
-                ref={r.id === highlightId ? (el) => { highlightRef.current = el; } : undefined}
+                ref={r.id === highlightId ? (el) => { highlightCardRef.current = el; } : undefined}
                 data-affiliate={r.id}
                 data-highlight={r.id === highlightId || undefined}
                 className={`rounded-lg border border-[#20282c]/10 p-5 ${r.id === highlightId ? "bg-[#20282c]/[0.05]" : "bg-white/70"}`}
@@ -275,7 +295,7 @@ export default function AdminLinkClicksPage() {
                 {visible.map((r) => (
                   <tr
                     key={r.id}
-                    ref={r.id === highlightId ? (el) => { highlightRef.current = el; } : undefined}
+                    ref={r.id === highlightId ? (el) => { highlightRowRef.current = el; } : undefined}
                     data-affiliate={r.id}
                     data-highlight={r.id === highlightId || undefined}
                     className={`border-b border-[#20282c]/5 last:border-0 ${r.id === highlightId ? "bg-[#20282c]/[0.05]" : ""}`}

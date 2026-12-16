@@ -154,7 +154,10 @@ export async function relayAffiliateRequest(request: Request, options: {env?:Env
     const upstream=await (options.fetch ?? fetch)(target,{method,headers,body:body as BodyInit | undefined,cache:'no-store',redirect:'error',signal:AbortSignal.timeout(originalRead ? 90000 : commandWrite || commandRead || nativeTarget === '/api/integrations/body/native/broadcast' ? 60000 : 15000)});
     if(upstream.status>=300 && upstream.status<400) return fail(502);
     const out = new Headers({'cache-control':'no-store','content-type':upstream.headers.get('content-type') ?? 'application/json','x-content-type-options':'nosniff'});
-    // Never reflect Domain, arbitrary cookies, CORS, Location or upstream headers.
+    // The admin Link clicks CSV keeps its upstream filename; only that path, only a filename of the known shape (T32 R9).
+    const disposition = upstream.headers.get('content-disposition');
+    if (incoming.pathname === '/api/affiliates/admin/link-clicks' && disposition && /^attachment; filename="link-clicks-[a-z0-9]+-\d{4}-\d{2}-\d{2}\.csv"$/.test(disposition)) out.set('content-disposition', disposition);
+    // Never reflect Domain, arbitrary cookies, CORS, Location or other upstream headers.
     for (const cookie of upstream.headers.getSetCookie()) {
       const pair=cookie.split(';',1)[0]; const split=pair.indexOf('='); const name=pair.slice(0,split); const value=pair.slice(split+1);
       if (!(SHARED_AUTH_COOKIES as readonly string[]).includes(name) || !/^[A-Za-z0-9_.%=-]*$/.test(value)) continue;
