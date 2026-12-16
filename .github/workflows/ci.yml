@@ -104,6 +104,11 @@ jobs:
             --exclude tests/ui/settings-cross-portal.test.ts \
             --exclude tests/ui/original-relay-reads.test.ts
 
+      # Storefront cart routes against a deterministic Shopify fixture, including the affiliate share-link pre-apply cases
+      # (docs/affiliate-links.md): same discount path as a typed code, customer override, silent drop, bundle parity.
+      - name: Storefront cart routes
+        run: node --test tests/cart-routes.test.mjs
+
       - name: SEO unit tests
         run: node --import tsx --test tests/seo/*.test.ts
 

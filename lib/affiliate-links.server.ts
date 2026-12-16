@@ -1,0 +1,49 @@
+/** Server-only: verify an affiliate code against Shopify (read-only Admin API) and set the share-link cookie. */
+import { NextResponse } from "next/server";
+import { shopifyAdmin, shopifyAdminConfigured } from "./affiliates/shopify-admin";
+import {
+  AFFILIATE_CODE_COOKIE, affiliateCookieOptions, evaluateAffiliateDiscount, normalizeAffiliateCode, safeReturnPath,
+  type AffiliateCodeCheck, type AffiliateDiscountNode,
+} from "./affiliate-links";
+
+/**
+ * Read-only lookup of the exact ownership signals Health writes when it provisions a creator's Daily code:
+ * the iqon.affiliate_owner metafield and the "IQON <id> <token> v<n>" title. A query document, never a mutation.
+ */
+export const AFFILIATE_DISCOUNT_QUERY = `query IQONAffiliateLinkCode($code: String!) {
+  codeDiscountNodeByCode(code: $code) {
+    id
+    metafield(namespace: "iqon", key: "affiliate_owner") { value }
+    codeDiscount { __typename ... on DiscountCodeBasic { title status codes(first: 10) { nodes { code } } } }
+  }
+}`;
+
+export type AdminReader = <T>(query: string, variables: Record<string, unknown>) => Promise<T>;
+export type AffiliateLookup = (raw: unknown) => Promise<AffiliateCodeCheck>;
+
+export async function lookupAffiliateCode(raw: unknown, admin: AdminReader = shopifyAdmin, configured: () => boolean = shopifyAdminConfigured): Promise<AffiliateCodeCheck> {
+  const code = normalizeAffiliateCode(raw);
+  if (!code) return { valid: false, reason: "unknown" };
+  // No Admin credentials on this deployment: the link still lands normally, it just cannot store a code.
+  if (!configured()) return { valid: false, reason: "unavailable" };
+  try {
+    const data = await admin<{ codeDiscountNodeByCode: AffiliateDiscountNode }>(AFFILIATE_DISCOUNT_QUERY, { code });
+    return evaluateAffiliateDiscount(code, data.codeDiscountNodeByCode);
+  } catch {
+    return { valid: false, reason: "unavailable" };
+  }
+}
+
+/**
+ * Land on a same-origin path. A verified ACTIVE affiliate code earns the 30 day cookie (the last valid link wins);
+ * an unknown, paused or non-affiliate code sets nothing and shows no error. Never indexed, never cached.
+ */
+export async function captureAffiliateLink(request: Request, rawCode: unknown, rawTo: unknown, lookup: AffiliateLookup = lookupAffiliateCode): Promise<NextResponse> {
+  const url = new URL(request.url);
+  const response = NextResponse.redirect(new URL(safeReturnPath(rawTo), url.origin), 302);
+  response.headers.set("Cache-Control", "private, no-store, max-age=0");
+  response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  const result = await lookup(rawCode);
+  if (result.valid) response.cookies.set(AFFILIATE_CODE_COOKIE, result.code, affiliateCookieOptions(url.protocol === "https:"));
+  return response;
+}
