@@ -29,6 +29,7 @@ import {
   Trophy,
   Music2,
   Smartphone,
+  MousePointerClick,
 } from "lucide-react";
 
 type BadgeKey =
@@ -60,6 +61,7 @@ const adminNav: NavItem[] = [
     badgeKey: "pendingRequests",
   },
   { href: "/affiliates/admin/affiliates", label: "Affiliates", icon: Users },
+  { href: "/affiliates/admin/link-clicks", label: "Link clicks", icon: MousePointerClick },
   { href: "/affiliates/admin/rankings", label: "Rankings", icon: Trophy },
   { href: "/affiliates/admin/tiktok", label: "TikTok bonus", icon: Music2 },
   { href: "/affiliates/admin/orders", label: "Orders", icon: ShoppingBag },

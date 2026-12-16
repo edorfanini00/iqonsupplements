@@ -1,5 +1,6 @@
 "use client";
 import {SupplementsCode} from "@/components/affiliates/SupplementsCode";
+import { LinkClicksCard } from "@/components/affiliates/LinkClicksCard";
 import {nonproviderMutationFetch} from "@/lib/affiliates/nonprovider-mutation-fetch";
 // BODY CATEGORY ADDITION
 import { CategoryRevenue } from "@/components/affiliates/shared/CategoryRevenue";
@@ -345,6 +346,8 @@ export default function AffiliateOverviewPage() {
       </section>
 
       <SupplementsCode />
+
+      <LinkClicksCard />
 
       <MonthlyRankCard />
 

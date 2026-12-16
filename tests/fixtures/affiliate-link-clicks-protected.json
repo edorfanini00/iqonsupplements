@@ -1,0 +1,21 @@
+{
+ "_comment": "Exact affiliate link-click changes to protected files, PR #73 (feat/affiliate-link-clicks-20261216, owner-approved T31/T32, 16 Dec 2026): the dashboard /api/affiliates/link-clicks read joins the audited Daily GET relay list, the admin Link clicks route joins the shared-route allowlist (GET only), and the relay forwards the upstream Content-Disposition for that one admin path only when the filename has the exact link-clicks-<code>-<date>.csv shape (T32 R9). Each [before, after] pair must occur exactly once; tests/new-skincare-only.test.ts reverses them before the historical preservation check, so any other byte change in lib/affiliates/shared-relay.ts or lib/affiliates/shared-route-allowlist.ts still fails.",
+ "replacements": {
+  "lib/affiliates/shared-relay.ts": [
+   [
+    "  const dailyRead=method==='GET'&&['/api/affiliates/shopify-orders','/api/affiliates/supplements-code','/api/affiliates/supplements-codes'].includes(incoming.pathname);\n",
+    "  const dailyRead=method==='GET'&&['/api/affiliates/shopify-orders','/api/affiliates/supplements-code','/api/affiliates/supplements-codes','/api/affiliates/link-clicks'].includes(incoming.pathname);\n"
+   ],
+   [
+    "    // Never reflect Domain, arbitrary cookies, CORS, Location or upstream headers.\n",
+    "    // The admin Link clicks CSV keeps its upstream filename; only that path, only a filename of the known shape (T32 R9).\n    const disposition = upstream.headers.get('content-disposition');\n    if (incoming.pathname === '/api/affiliates/admin/link-clicks' && disposition && /^attachment; filename=\"link-clicks-[a-z0-9]+-\\d{4}-\\d{2}-\\d{2}\\.csv\"$/.test(disposition)) out.set('content-disposition', disposition);\n    // Never reflect Domain, arbitrary cookies, CORS, Location or other upstream headers.\n"
+   ]
+  ],
+  "lib/affiliates/shared-route-allowlist.ts": [
+   [
+    "  [new RegExp(\"^/api/affiliates/admin/export$\"), [\"GET\"]],\n",
+    "  [new RegExp(\"^/api/affiliates/admin/export$\"), [\"GET\"]],\n  [new RegExp(\"^/api/affiliates/admin/link\\\\-clicks$\"), [\"GET\"]],\n"
+   ]
+  ]
+ }
+}

@@ -44,10 +44,12 @@ const strengthCopy=json('tests/fixtures/retinol-strength-copy.json') as Record<s
 const adPolicyCopy=json('tests/fixtures/ad-policy-copper-copy.json') as Record<string,[string,string][]>;
 for(const [file,pairs] of Object.entries(adPolicyCopy))strengthCopy[file]=[...(strengthCopy[file]||[]),...pairs];
 // Exact merged changes to protected files, each pinned to its PR so no other byte may change:
-// PR #55 (23cad4e, 12 Dec 2026) supplements hero framing; PR #57 (184d74b, 14 Dec 2026) review-request privacy/JSON-LD/script.
+// PR #55 (23cad4e, 12 Dec 2026) supplements hero framing; PR #57 (184d74b, 14 Dec 2026) review-request privacy/JSON-LD/script;
+// PR #73 (feat/affiliate-link-clicks-20261216, 16 Dec 2026) affiliate link-click relay read, admin route allowlist and CSV filename.
 const ritualHeroCss=json('tests/fixtures/ritual-hero-commerce-css.json').replacements as Record<string,[string,string][]>;
 const reviewRequestProtected=json('tests/fixtures/review-request-protected.json').replacements as Record<string,[string,string][]>;
-for(const [file,pairs] of [...Object.entries(ritualHeroCss),...Object.entries(reviewRequestProtected)]){assert(!strengthCopy[file],`${file}: merged-PR pins never combine with another copy layer`);strengthCopy[file]=pairs;}
+const affiliateLinkClicksProtected=json('tests/fixtures/affiliate-link-clicks-protected.json').replacements as Record<string,[string,string][]>;
+for(const [file,pairs] of [...Object.entries(ritualHeroCss),...Object.entries(reviewRequestProtected),...Object.entries(affiliateLinkClicksProtected)]){assert(!strengthCopy[file],`${file}: merged-PR pins never combine with another copy layer`);strengthCopy[file]=pairs;}
 // Mobile purpose placement changes this comment only; every CSS rule remains frozen.
 strengthCopy['app/purchase-clarity.css']=[[
  'gallery → summary → purchase controls → product\n   notes → details',
@@ -74,6 +76,7 @@ test('three additions join the approved eight; legacy records and unrelated copy
 test('protected files remain byte-identical except exact hash-pinned approved invoice content/catalog/commerce corrections',()=>{
  assert.deepEqual(Object.keys(ritualHeroCss),['app/commerce.css']);
  assert.deepEqual(Object.keys(reviewRequestProtected).sort(),['lib/meta-pixel.ts','lib/seo.ts','next.config.ts','package.json']);
+ assert.deepEqual(Object.keys(affiliateLinkClicksProtected).sort(),['lib/affiliates/shared-relay.ts','lib/affiliates/shared-route-allowlist.ts']);
  const files=execFileSync('git',['ls-tree','-r','--name-only',BASE],{encoding:'utf8'}).trim().split('\n');
  const exact=files.filter(p=>p.startsWith('public/')||p.endsWith('.css')||p.startsWith('app/api/')||p.startsWith('app/account/')||p.startsWith('app/checkout/')||p.startsWith('lib/affiliates/')||p.startsWith('lib/accounting/')||/lib\/(catalog|skincare-range|product-copy|skincare-stories|skincare-visual-content|product-art|product-presentation|product-gallery-content|product-visuals|approved-prices|merchandise|commerce-policy|legacy-redirects|shopify|seo|google-attribution|meta-pixel)/.test(p)||['app/layout.tsx','app/collections/[slug]/page.tsx','next.config.ts','package.json','package-lock.json'].includes(p));
  const hash=(b:Buffer)=>createHash('sha256').update(b).digest('hex');

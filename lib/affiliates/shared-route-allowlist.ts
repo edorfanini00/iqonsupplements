@@ -24,6 +24,7 @@ export const SHARED_ROUTES: readonly [RegExp, readonly string[]][] = [
   [new RegExp("^/api/affiliates/admin/create$"), ["POST"]],
   [new RegExp("^/api/affiliates/admin/dashboard$"), ["GET"]],
   [new RegExp("^/api/affiliates/admin/export$"), ["GET"]],
+  [new RegExp("^/api/affiliates/admin/link\\-clicks$"), ["GET"]],
   [new RegExp("^/api/affiliates/admin/messages/[A-Za-z0-9_-]+/reply$"), ["POST"]],
   [new RegExp("^/api/affiliates/admin/messages/[A-Za-z0-9_-]+$"), ["PATCH", "DELETE"]],
   [new RegExp("^/api/affiliates/admin/messages$"), ["GET"]],

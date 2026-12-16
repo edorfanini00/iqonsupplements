@@ -185,13 +185,13 @@ await new Promise(resolve => card.listen(0, "127.0.0.1", resolve));
 const cardBase = `http://127.0.0.1:${card.address().port}`;
 
 for (const device of VIEWPORTS) {
-  test(`${device.name}px: the affiliate dashboard shows the IQON Daily link and a real click copies it`, async () => {
+  test(`${device.name}px: the affiliate dashboard shows the Supplements & Skincare link and a real click copies it`, async () => {
     const context = await browser.newContext({...device, reducedMotion: "reduce"});
     await context.grantPermissions(["clipboard-read", "clipboard-write"], {origin: cardBase});
     try {
       const page = await context.newPage();
       await page.goto(`${cardBase}/`, {waitUntil: "load"});
-      const link = page.getByLabel("Your IQON Daily link");
+      const link = page.getByLabel("Your Supplements & Skincare link", {exact: true});
       await link.waitFor();
       assert.equal(await link.inputValue(), "https://www.iqondaily.com/r/GRACIE10");
       await page.getByText("Anyone who shops through this link gets your code applied at checkout.").waitFor();
