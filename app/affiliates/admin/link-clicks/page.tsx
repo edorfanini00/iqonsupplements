@@ -146,12 +146,19 @@ function AdminLinkClicksView() {
   }, []);
 
   // Open the page that holds the highlighted affiliate (default period, sort and no search at load),
-  // once the data is here and whenever the highlighted affiliate changes.
-  useEffect(() => {
-    if (!data || !highlightId) return;
+  // once the data is here and whenever the highlighted affiliate changes. Derived during render
+  // (React's "adjust state when a prop changes" pattern) rather than in an effect.
+  const highlightPage = useMemo(() => {
+    if (!data || !highlightId) return null;
     const index = sortRows(data.affiliates.map((a) => toRow(a, DEFAULT_LINK_PERIOD)), "", { key: "totalClicks", dir: "desc" }).findIndex((r) => r.id === highlightId);
-    if (index > 0) setPage(Math.floor(index / PAGE_SIZE));
+    return index >= 0 ? Math.floor(index / PAGE_SIZE) : null;
   }, [data, highlightId]);
+  const highlightKey = data && highlightId ? highlightId : null;
+  const [jumpedFor, setJumpedFor] = useState<string | null>(null);
+  if (jumpedFor !== highlightKey) {
+    setJumpedFor(highlightKey);
+    if (highlightPage !== null) setPage(highlightPage);
+  }
 
   const rows = useMemo(() => (data ? data.affiliates.map((a) => toRow(a, period)) : []), [data, period]);
 
@@ -258,7 +265,7 @@ function AdminLinkClicksView() {
                 ref={r.id === highlightId ? (el) => { highlightCardRef.current = el; } : undefined}
                 data-affiliate={r.id}
                 data-highlight={r.id === highlightId || undefined}
-                className={`rounded-lg border border-[#20282c]/10 p-5 ${r.id === highlightId ? "bg-[#20282c]/[0.05]" : "bg-white/70"}`}
+                className={`rounded-lg border border-[#20282c]/10 p-5 ${r.id === highlightId ? "border-l-4 border-l-[#20282c] bg-[#20282c]/[0.10]" : "bg-white/70"}`}
               >
                 <div className="flex items-baseline justify-between gap-3">
                   <p className="min-w-0 truncate text-sm font-medium text-[#20282c]">{r.name}</p>
@@ -298,7 +305,7 @@ function AdminLinkClicksView() {
                     ref={r.id === highlightId ? (el) => { highlightRowRef.current = el; } : undefined}
                     data-affiliate={r.id}
                     data-highlight={r.id === highlightId || undefined}
-                    className={`border-b border-[#20282c]/5 last:border-0 ${r.id === highlightId ? "bg-[#20282c]/[0.05]" : ""}`}
+                    className={`border-b border-[#20282c]/5 last:border-0 ${r.id === highlightId ? "border-l-4 border-l-[#20282c] bg-[#20282c]/[0.10]" : ""}`}
                   >
                     <td className="py-4 px-5 font-medium text-[#20282c]">{r.name}</td>
                     <td className="py-4 px-5">
