@@ -83,7 +83,7 @@ export async function relayAffiliateRequest(request: Request, options: {env?:Env
   // Restore narrowly audited original reads, retaining canonical role/identity checks.
   // Detail refresh is a write to a Woo snapshot despite using GET; never relay it.
   const accountingPicker = method === 'GET' && incoming.pathname === '/api/affiliates/admin/accounting/products' && incoming.search === '';
-  const dailyRead=method==='GET'&&['/api/affiliates/shopify-orders','/api/affiliates/supplements-code','/api/affiliates/supplements-codes'].includes(incoming.pathname);
+  const dailyRead=method==='GET'&&['/api/affiliates/shopify-orders','/api/affiliates/supplements-code','/api/affiliates/supplements-codes','/api/affiliates/link-clicks'].includes(incoming.pathname);
   const categoryRead = method === 'GET' && incoming.pathname === '/api/affiliates/category-revenue';
   // Settlement is all-time and unfiltered. Do not widen this into a prefix proxy.
   const outstandingRead = method === 'GET' && incoming.pathname === '/api/affiliates/payouts/outstanding'

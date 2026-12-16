@@ -64,6 +64,8 @@ interface AffiliateRow {
   bonusRate: number | null;
   createdAt: string;
   bankInfo: BankInfo | null;
+  /** All-time share-link clicks per store (IQON Health counters); null when unavailable. */
+  linkClicks?: { health: number; daily: number; total: number } | null;
   stats: {
     totalOrders: number;
     totalRevenue: number;
@@ -229,11 +231,12 @@ export default function AdminAffiliatesPage() {
       ) : (
         <div className="glass-surface rounded-lg overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[880px] text-sm">
+            <table className="w-full min-w-[960px] text-sm">
               <thead>
                 <tr className="border-b border-[#242526]/8">
                   <Th>Affiliate</Th>
                   <Th>Code</Th>
+                  <Th align="right">Clicks</Th>
                   <Th align="right">Orders</Th>
                   <Th align="right">Revenue</Th>
                   <Th align="right">Commission</Th>
@@ -250,42 +253,45 @@ export default function AdminAffiliatesPage() {
                     onClick={() => setSelected(a)}
                     className="border-b border-[#242526]/5 last:border-0 hover:bg-white/40 transition-colors cursor-pointer"
                   >
-                    <td className="py-4 px-5">
+                    <td className="py-4 px-4">
                       <p className="font-medium leading-tight">
                         {a.firstName} {a.lastName}
                       </p>
                       <p className="text-xs text-[#64717a] mt-0.5">{a.email}</p>
                     </td>
-                    <td className="py-4 px-5">
+                    <td className="py-4 px-4">
                       <span className="inline-flex items-center font-sans text-xs px-2.5 py-1 rounded-full bg-[#242526]/5 border border-[#242526]/10">
                         {a.promoCode}
                       </span>
                     </td>
-                    <td className="py-4 px-5 text-right font-sans text-[#64717a]">
+                    <td className="py-4 px-4 text-right font-sans" data-testid="roster-link-clicks">
+                      <LinkClicksCell clicks={a.linkClicks} />
+                    </td>
+                    <td className="py-4 px-4 text-right font-sans text-[#64717a]">
                       {a.stats.totalOrders}
                     </td>
-                    <td className="py-4 px-5 text-right font-sans">
+                    <td className="py-4 px-4 text-right font-sans">
                       {formatCurrency(a.stats.totalRevenue)}
                     </td>
-                    <td className="py-4 px-5 text-right font-sans">
+                    <td className="py-4 px-4 text-right font-sans">
                       {formatCurrency(a.stats.totalCommission)}
                     </td>
-                    <td className="py-4 px-5 text-right font-sans text-[#20282c]">
+                    <td className="py-4 px-4 text-right font-sans text-[#20282c]">
                       {formatCurrency(a.stats.pendingCommission)}
                     </td>
-                    <td className="py-4 px-5">
+                    <td className="py-4 px-4">
                       {a.bankInfo ? (
                         <Pill tone="success">On file</Pill>
                       ) : (
                         <Pill tone="warn">Missing</Pill>
                       )}
                     </td>
-                    <td className="py-4 px-5">
+                    <td className="py-4 px-4">
                       <Pill tone={a.status === "active" ? "success" : "warn"}>
                         {a.status}
                       </Pill>
                     </td>
-                    <td className="py-4 px-5 text-right font-sans text-xs text-[#64717a]">
+                    <td className="py-4 px-4 text-right font-sans text-xs text-[#64717a]">
                       {a.lastPayoutAt ? formatShortDate(a.lastPayoutAt) : "—"}
                     </td>
                   </tr>
@@ -320,6 +326,25 @@ export default function AdminAffiliatesPage() {
   );
 }
 
+/** All-time clicks on both share links, split IQON Health (H) / IQON Daily (D). */
+function LinkClicksCell({ clicks }: { clicks: AffiliateRow["linkClicks"] }) {
+  if (!clicks) {
+    return (
+      <span className="text-xs text-[#64717a]" title="Click counts are not available right now">
+        n/a
+      </span>
+    );
+  }
+  return (
+    <span title={`IQON Health link ${clicks.health}, IQON Daily link ${clicks.daily}`}>
+      <span className="block">{clicks.total.toLocaleString("en-US")}</span>
+      <span className="block text-[10px] text-[#64717a] whitespace-nowrap">
+        H {clicks.health.toLocaleString("en-US")} · D {clicks.daily.toLocaleString("en-US")}
+      </span>
+    </span>
+  );
+}
+
 function Th({
   children,
   align = "left",
@@ -329,7 +354,7 @@ function Th({
 }) {
   return (
     <th
-      className={`py-3.5 px-5 font-sans text-[10px] uppercase tracking-[0.18em] text-[#64717a] font-medium text-${align}`}
+      className={`py-3.5 px-4 font-sans text-[10px] uppercase tracking-[0.18em] text-[#64717a] font-medium text-${align}`}
     >
       {children}
     </th>

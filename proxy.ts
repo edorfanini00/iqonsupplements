@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { relayAffiliateRequest } from '@/lib/affiliates/shared-relay';
-import { captureAffiliateLink } from '@/lib/affiliate-links.server';
+import { captureAffiliateLink, lookupAffiliateCode } from '@/lib/affiliate-links.server';
 export async function proxy(request: NextRequest) {
   if (!request.nextUrl.pathname.startsWith('/api/')) {
     // A storefront URL carrying ?code=<CODE> is captured exactly like /r/<CODE>, then lands on the same URL without it.
     const landing = request.nextUrl.clone();
     landing.searchParams.delete('code');
-    return captureAffiliateLink(request, request.nextUrl.searchParams.get('code'), landing.pathname + landing.search);
+    return captureAffiliateLink(request, request.nextUrl.searchParams.get('code'), landing.pathname + landing.search, lookupAffiliateCode, {source: 'query'});
   }
   const response = request.nextUrl.pathname.startsWith('/api/cron/')
     ? NextResponse.json({ok:false,error:'Health owns affiliate scheduled jobs'}, {status:410})

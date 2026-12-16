@@ -52,9 +52,36 @@ The Shopify order carries the code in `discountCodes`; `normalizeOrder` maps it 
 ingestion matches `promoCode` case-insensitively and credits the affiliate once per order (idempotent across webhook replays).
 Health remains the only attribution and payout authority; this storefront's affiliate webhook stays disabled (410).
 
+## Click counting
+
+IQON Health's database is the only click store; this storefront only reports. On a landing (`/r/<CODE>` or `?code=`),
+`captureAffiliateLink` reports the click when all of these hold (`lib/affiliate-link-clicks.ts`):
+
+- the code is an active affiliate code (or the read-only Shopify lookup is unavailable: Health re-verifies). Paused,
+  unknown and marketing codes are never reported;
+- it is a person's `GET` document navigation: not `HEAD`, not a prefetch/prerender (`Purpose`, `Sec-Purpose`, `X-Purpose`,
+  `X-Moz`, `Next-Router-Prefetch`, `RSC`), not a subresource (`Sec-Fetch-Dest` other than `document`), and the user agent
+  is not a crawler, link-preview fetcher (iMessage/WhatsApp/Slack/Discord/Telegram/facebookexternalhit, ...), headless
+  browser or HTTP library. In-app browsers (Instagram, TikTok, Snapchat, Pinterest, Facebook) count;
+- this browser has not counted the same code in the last 30 minutes (`iqon_aff_seen=<CODE>`, HttpOnly, SameSite=Lax,
+  Secure in production, Max-Age 1800; it holds only the code).
+
+The redirect never waits for the report: `lib/affiliate-link-clicks.server.ts` schedules it with `after()` (after the
+response is sent), with a 3 second timeout and every error swallowed. It POSTs `{"code","source"}` to Health
+`/api/integrations/body/link-clicks` using the existing relay identity (`x-iqon-portal`, `Origin`, shared secret; the same
+`SHARED_AFFILIATE_*` variables as the affiliate relay) plus `x-iqon-click-timestamp` and `x-iqon-click-signature`
+(HMAC-SHA256 of `<unix seconds>\n<body>` with the shared secret; Health rejects anything older than 5 minutes). No new public
+endpoint here, and Health's endpoint accepts nothing without both checks. When the relay variables are absent nothing is sent.
+
+Privacy: no IP address, user agent, cookie or visitor id leaves this storefront or is stored; the user agent is only
+read in memory to skip bots. Health stores one counter per affiliate, New York day, store and source.
+
 ## Dashboard
 
 `components/affiliates/SupplementsCode.tsx` shows "Your IQON Daily link" with a Copy button once the Daily code is confirmed active.
+`components/affiliates/LinkClicksCard.tsx` shows clicks on both links (IQON Health and IQON Daily) and the orders that used
+each code, today / 7 days / 30 days / all time, read through the relayed `GET /api/affiliates/link-clicks`. The admin roster
+has a Clicks column (all-time total, Health / Daily split) from the `linkClicks` field of the relayed roster read.
 
 ## Configuration (owner action at deploy)
 
@@ -68,13 +95,21 @@ Without them every link lands normally and stores nothing. No database migration
 
 ## Rollback
 
-Revert the commit. There is no schema change. Existing cookies expire within 30 days and are ignored once the code paths are gone.
+Revert the commit. There is no schema change on this storefront (the click counter migration lives in IQON Health and must
+stay deployed there before this storefront reports; if Health is older, reports get a 404 and are silently dropped). Existing cookies expire within 30 days and are ignored once the code paths are gone.
 
 ## Tests
 
 - `tests/ui/affiliate-links.test.ts`: capture rules, cookie attributes, open redirects, proxy `?code=`, read-only lookup (vitest, CI).
+- `tests/ui/affiliate-link-clicks.test.ts`: which landings are reported, repeat cookie, bots/HEAD/prefetch, the signed
+  report (headers, HMAC, no visitor data, timeout, never throws), relayed read (vitest, CI).
+- `tests/ui/affiliate-link-clicks-ui.test.ts`: dashboard clicks card (both links, unavailable states) and roster column.
 - `tests/cart-routes.test.mjs`: pre-apply through the existing path, once, identical to typing; customer override; bundle parity;
   silent drop; malformed cookie; Shopify failure (node:test, CI step "Storefront cart routes").
 - `tests/affiliates/affiliate-link-attribution.test.ts`: order carries the code once; real-Postgres credit exactly once (CI).
 - `tests/e2e/affiliate-link.e2e.mjs`: real Chromium at 390x844 and 1440x900 against the production build with the offline fixture
   (`npm run build:vercel && node --test tests/e2e/affiliate-link.e2e.mjs`, local evidence; screenshots in the task handoff).
+- `tests/e2e/affiliate-link-login.e2e.mjs`: the code survives customer sign-in. Land through `/r/<CODE>`, sign in through
+  Shopify's hosted page (MOCK provider, the browser leaves the domain and returns through the real `/account/callback`), add
+  from the home page: the code is applied in the bag, the checkout summary and the cart handed to Shopify's checkout; a
+  paused code is never applied (`npm run build:vercel && scripts/account-test-db.sh node --test tests/e2e/affiliate-link-login.e2e.mjs`).

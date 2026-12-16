@@ -5,6 +5,8 @@ import {
   AFFILIATE_CODE_COOKIE, affiliateCookieOptions, evaluateAffiliateDiscount, normalizeAffiliateCode, safeReturnPath,
   type AffiliateCodeCheck, type AffiliateDiscountNode,
 } from "./affiliate-links";
+import { LINK_CLICK_SEEN_COOKIE, isCountableClick, isRepeatClick, linkClickSeenCookieOptions, readCookie, type LinkClickSource } from "./affiliate-link-clicks";
+import { reportLinkClickAfterResponse, type ClickReporter } from "./affiliate-link-clicks.server";
 
 /**
  * Read-only lookup of the exact ownership signals Health writes when it provisions a creator's Daily code:
@@ -37,13 +39,34 @@ export async function lookupAffiliateCode(raw: unknown, admin: AdminReader = sho
 /**
  * Land on a same-origin path. A verified ACTIVE affiliate code earns the 30 day cookie (the last valid link wins);
  * an unknown, paused or non-affiliate code sets nothing and shows no error. Never indexed, never cached.
+ *
+ * Click counting: a person's GET navigation (no HEAD, prefetch, subresource or link-preview bot), once per browser
+ * and code per 30 minutes, is reported to IQON Health after the response is sent. Codes Shopify says are paused,
+ * unknown or not an affiliate's are never reported; when Shopify cannot be asked ("unavailable") the click is still
+ * reported and Health counts it only for a confirmed code of an active affiliate.
  */
-export async function captureAffiliateLink(request: Request, rawCode: unknown, rawTo: unknown, lookup: AffiliateLookup = lookupAffiliateCode): Promise<NextResponse> {
+export async function captureAffiliateLink(
+  request: Request,
+  rawCode: unknown,
+  rawTo: unknown,
+  lookup: AffiliateLookup = lookupAffiliateCode,
+  options: { source?: LinkClickSource; report?: ClickReporter } = {},
+): Promise<NextResponse> {
   const url = new URL(request.url);
   const response = NextResponse.redirect(new URL(safeReturnPath(rawTo), url.origin), 302);
   response.headers.set("Cache-Control", "private, no-store, max-age=0");
   response.headers.set("X-Robots-Tag", "noindex, nofollow");
   const result = await lookup(rawCode);
-  if (result.valid) response.cookies.set(AFFILIATE_CODE_COOKIE, result.code, affiliateCookieOptions(url.protocol === "https:"));
+  const secure = url.protocol === "https:";
+  if (result.valid) response.cookies.set(AFFILIATE_CODE_COOKIE, result.code, affiliateCookieOptions(secure));
+  const code = result.valid ? result.code : result.reason === "unavailable" ? normalizeAffiliateCode(rawCode) : null;
+  if (code && isCountableClick(request) && !isRepeatClick(readCookie(request.headers.get("cookie"), LINK_CLICK_SEEN_COOKIE), code)) {
+    response.cookies.set(LINK_CLICK_SEEN_COOKIE, code, linkClickSeenCookieOptions(secure));
+    try {
+      (options.report ?? reportLinkClickAfterResponse)(code, options.source ?? "r");
+    } catch {
+      // Counting never breaks the landing.
+    }
+  }
   return response;
 }
