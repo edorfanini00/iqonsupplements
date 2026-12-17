@@ -15,6 +15,7 @@ import {
   asMomSeries,
   asTrendSeries,
   changeText,
+  changeValue,
   clicksText,
   conversionRate,
   conversionText,
@@ -58,7 +59,7 @@ const startedReadings = (clicks: number, orders: number, sales: string, commissi
 const comparableReadings: MomReading[] = [
   reading("clicks", "Clicks", "64", 64, { kind: "change", percent: 28, previousText: "50" }),
   reading("orders", "Orders with code", "5", 5, { kind: "change", percent: 150, previousText: "2" }),
-  reading("conversion", "Conversion", "7.8%", 0.078, { kind: "change", percent: 95, previousText: "4.0%" }),
+  reading("conversion", "Conversion", "7.8%", 0.078, { kind: "change", percent: 95, previousText: "4.0%", points: 3.8 }),
   reading("sales", "Sales", "$480.00", 480, { kind: "change", percent: -12.5, previousText: "$548.57" }),
   reading("commission", "Commission earned", "$48.00", 48, { kind: "none-last-month", text: "None in the same days last month" }),
 ];
@@ -94,6 +95,10 @@ it("pure helpers: exact counts with the right unit, a conversion only from 20 cl
   expect(rangeSummary([])).toEqual({ clicks: 0, orders: 0, conversion: null });
   expect([changeText(12.5), changeText(-3), changeText(0)]).toEqual(["Up 12.5%", "Down 3.0%", "No change"]);
   expect(changeText(1)).not.toMatch(/[+–—]/);
+  // The conversion changes in percentage points (T41): 2.7% to 2.1% reads "Down 0.6 pts", never "Down 22.2%".
+  expect([changeText(-0.6, "points"), changeText(2, "points"), changeText(0, "points")]).toEqual(["Down 0.6 pts", "Up 2.0 pts", "No change"]);
+  expect(changeValue({ kind: "change", percent: -22.2, previousText: "2.7%", points: -0.6 })).toEqual({ value: -0.6, unit: "points" });
+  expect(changeValue({ kind: "change", percent: 28, previousText: "50" })).toEqual({ value: 28, unit: "percent" });
   expect(niceMax(0, 4)).toBe(4);
   expect(niceMax(37, 4)).toBe(50);
   expect(niceMax(23, 4)).toBe(25);
@@ -146,6 +151,10 @@ it("chart: bars per day from the tracking start, a conversion line only for days
   expect(pill.className).toContain("overflow-x-auto");
   expect(pill.className).not.toContain("flex-wrap");
   for (const b of pill.querySelectorAll("button")) expect(b.className).toMatch(/shrink-0 .*whitespace-nowrap/);
+  // The focus ring is drawn inside each button, so the scrolling pill cannot clip it (T41).
+  for (const b of pill.querySelectorAll("button")) expect(b.className).toMatch(/focus-visible:outline-2 focus-visible:-outline-offset-2/);
+  expect(pill.querySelector("button[aria-pressed='true']")?.className).toContain("focus-visible:outline-white");
+  expect(pill.querySelector("button[aria-pressed='false']")?.className).toContain("focus-visible:outline-[#20282c]");
   fireEvent.click(screen.getByRole("button", { name: "Supplements & Skincare" }));
   expect(chart.getAttribute("data-link")).toBe("daily");
   expect(screen.getByTestId("t-summary").textContent).toBe("Last 30 days: 16 clicks, 1 order with code, conversion: Not enough clicks yet.");
@@ -189,7 +198,12 @@ it("tiles: five measures with the preformatted value, 'Tracking started' on ever
   rerender(React.createElement(MomTiles, { mom: { ...mom, comparable: true, combined: comparableReadings }, link: "combined", testId: "m" }));
   expect(screen.getByTestId("m-clicks").textContent).toBe("Clicks64Up 28.0%from 50");
   expect(screen.getByTestId("m-sales").textContent).toBe("Sales$480.00Down 12.5%from $548.57");
+  // Conversion in points (T41): the tile shows Health's `points`, not the relative percent.
+  expect(screen.getByTestId("m-conversion").textContent).toBe("Conversion7.8%Up 3.8 ptsfrom 4.0%");
+  expect(screen.getByTestId("m-conversion").querySelector("[data-change]")?.getAttribute("data-points")).toBe("3.8");
   expect(screen.getByTestId("m-commission").textContent).toBe("Commission earned$48.00None in the same days last month");
+  // One footnote line under the tiles (T41): a refund counts on its original order's day.
+  expect(screen.getByTestId("m-note").textContent).toBe("Refunds can lower past months.");
   expect(screen.getByTestId("m-clicks").querySelector("svg.lucide-arrow-up")).toBeTruthy();
   expect(screen.getByTestId("m-sales").querySelector("svg.lucide-arrow-down")).toBeTruthy();
   // Neutral colors only: no green or red classes anywhere in the tiles.
@@ -286,6 +300,14 @@ it("admin view: combined chart and tiles in the totals, the 'Month over month' t
   expect(gracie.querySelector("[data-measure='mom:commission']")?.textContent).toBe("$48.00None in the same days last month");
   const zed = screen.getByTestId("admin-link-clicks-rows").querySelector("tr[data-affiliate='aff-3']")!;
   expect(zed.querySelector("[data-measure='mom:clicks']")?.textContent).toBe("0Tracking started Dec 17, 2026");
+  // "Not enough clicks yet" is set in the sentence style, never as a mono numeral (T41); numerals keep the mono style.
+  const zedConversion = zed.querySelector("[data-measure='mom:conversion'] [data-sentence='true']")!;
+  expect(zedConversion.textContent).toBe("Not enough clicks yet");
+  expect(zedConversion.className).toMatch(/text-xs font-medium/);
+  expect(zedConversion.className).not.toContain("font-mono");
+  expect(gracie.querySelector("[data-measure='mom:conversion'] p")?.className).toContain("font-mono");
+  const zedCard = screen.getByTestId("admin-link-clicks-cards").querySelector("li[data-affiliate='aff-3'] [data-measure='mom:conversion'] [data-sentence='true']");
+  expect(zedCard?.textContent).toBe("Not enough clicks yet");
   fireEvent.click(within(screen.getByRole("columnheader", { name: "Orders with code" })).getByRole("button"));
   expect(rowNames()).toEqual(["Gracie Test", "Maya Rivera", "Zed Zero"]);
   fireEvent.click(within(screen.getByRole("columnheader", { name: "Orders with code" })).getByRole("button"));

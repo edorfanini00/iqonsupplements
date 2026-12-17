@@ -118,8 +118,12 @@ prior period exists; a previous period of 0 reads "None in the same days last mo
 (plain SVG: bars for clicks, the conversion line on the right axis, 7 / 30 / 90 days, "Both links" / "Peptides" /
 "Supplements & Skincare", a summary sentence and a pointer readout, fits 390px) and `components/affiliates/shared/MomTiles.tsx`
 (five tiles: clicks, orders with code, conversion, sales, commission earned; up or down arrow with "Up 12.5%" / "Down 3.0%" /
-"No change" in the theme's neutral colors, never green or red) sit below the link cards in `LinkClicksCard.tsx` ("Daily
-clicks", "Month over month"). The admin Link clicks view draws every affiliate combined in its totals section, has a second
+"No change" in the theme's neutral colors, never green or red; the conversion's change is in percentage points when Health
+sends `points`, "Down 0.6 pts from 2.7%", T41; one footnote beneath, "Refunds can lower past months.") sit below the link cards
+in `LinkClicksCard.tsx` ("Daily clicks", "Month over month"). In the month tracking began Health's caption reads "Since
+Dec 16, no full month yet to compare"; "Not available" in the conversion slot is set in the muted style like a null counter;
+in the admin roster "Not enough clicks yet" is set in the sentence style so it stays on one line in the phone card; the
+chart's range and link pills draw their focus ring inside the button so the scrolling pill never clips it (all T41). The admin Link clicks view draws every affiliate combined in its totals section, has a second
 table view "Month over month" (five columns sorted by the change, affiliates with nothing to compare last) and opens a row
 into that affiliate's own chart and tiles through the same relayed path with `?view=trend&affiliate=<id>` (Health enforces
 admin only and answers 400 / 404 for a bad view or id; no allowlist change: the path already relays with its query).

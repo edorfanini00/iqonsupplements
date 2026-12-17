@@ -90,7 +90,8 @@ export const MOM_MEASURES: readonly { key: MomMeasure; label: string }[] = [
 const MEASURE_KEYS: readonly string[] = MOM_MEASURES.map((m) => m.key);
 
 export type MomChange =
-  | { kind: "change"; percent: number; previousText: string }
+  /** `points` (T41): the conversion's change in percentage points; the tiles show it instead of the relative percent. */
+  | { kind: "change"; percent: number; previousText: string; points?: number }
   | { kind: "tracking-started"; text: string }
   | { kind: "none-last-month"; text: string }
   | { kind: "no-clicks"; text: string }
@@ -115,12 +116,16 @@ export interface MomSeries {
   daily: MomReading[] | null;
 }
 
-/** "Up 12.5%" / "Down 3.0%" / "No change" (sentence case, no symbols the UI does not draw). */
-export function changeText(percent: number): string {
-  if (percent === 0) return "No change";
-  const abs = Math.abs(percent).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-  return `${percent > 0 ? "Up" : "Down"} ${abs}%`;
+/** "Up 12.5%" / "Down 3.0%" / "No change", or in points for the conversion: "Down 0.6 pts" (sentence case, no symbols the UI does not draw). */
+export function changeText(value: number, unit: "percent" | "points" = "percent"): string {
+  if (value === 0) return "No change";
+  const abs = Math.abs(value).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return `${value > 0 ? "Up" : "Down"} ${abs}${unit === "points" ? " pts" : "%"}`;
 }
+
+/** What a change tile shows: the conversion's points when Health sent them, otherwise the relative percent. */
+export const changeValue = (change: Extract<MomChange, { kind: "change" }>): { value: number; unit: "percent" | "points" } =>
+  change.points !== undefined ? { value: change.points, unit: "points" } : { value: change.percent, unit: "percent" };
 
 /* Shape checks for the relayed payload: a field that does not have the expected shape reads as not available, never as zeros. */
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -143,7 +148,7 @@ export function asTrendSeries(v: unknown): TrendSeries | null | undefined {
 export const isMomChange = (v: unknown): v is MomChange =>
   isRecord(v) &&
   (v.kind === "change"
-    ? isFiniteNumber(v.percent) && typeof v.previousText === "string"
+    ? isFiniteNumber(v.percent) && typeof v.previousText === "string" && (v.points === undefined || isFiniteNumber(v.points))
     : ["tracking-started", "none-last-month", "no-clicks", "no-rate", "unavailable"].includes(String(v.kind)) && typeof v.text === "string");
 
 export const isMomReading = (v: unknown): v is MomReading =>

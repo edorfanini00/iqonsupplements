@@ -409,9 +409,7 @@ function AdminLinkClicksView() {
                       return (
                         <div key={m.key} className="min-w-0" data-measure={`mom:${m.key}`}>
                           <p className="text-xs leading-4 text-[#64717a]">{m.label}</p>
-                          <p className="mt-1 font-mono text-sm font-medium tabular-nums text-[#20282c]">
-                            {reading?.value ?? <span className="font-sans text-xs font-normal text-[#64717a]">{MEASURE_UNAVAILABLE}</span>}
-                          </p>
+                          <MomValue value={reading?.value ?? null} className="mt-1" />
                           {reading ? <MomChangeLine reading={reading} className="mt-0.5" /> : null}
                         </div>
                       );
@@ -548,6 +546,17 @@ function SortTh({
   );
 }
 
+/**
+ * A month to date figure in the roster: a numeral in the mono style, a
+ * sentence ("Not enough clicks yet") in the sentence style so it stays on one
+ * line in the two-column phone card, "Not available" muted.
+ */
+function MomValue({ value, className = "" }: { value: string | null; className?: string }) {
+  if (value === null) return <p className={`text-xs leading-5 text-[#64717a] ${className}`} data-unavailable="true">{MEASURE_UNAVAILABLE}</p>;
+  if (!/\d/.test(value)) return <p className={`text-xs font-medium leading-5 text-[#20282c] ${className}`} data-sentence="true">{value}</p>;
+  return <p className={`font-mono text-sm font-medium leading-5 tabular-nums text-[#20282c] ${className}`}>{value}</p>;
+}
+
 /** Month over month cell: the month to date figure with the change beneath it. */
 function MomTd({ reading, measure }: { reading: MomReading | null; measure: MomMeasure }) {
   return (
@@ -556,7 +565,7 @@ function MomTd({ reading, measure }: { reading: MomReading | null; measure: MomM
         <span className="text-xs text-[#64717a]">{MEASURE_UNAVAILABLE}</span>
       ) : (
         <>
-          <p className="font-mono tabular-nums text-[#20282c]">{reading.value}</p>
+          <MomValue value={reading.value} />
           <MomChangeLine reading={reading} className="mt-1 justify-end" />
         </>
       )}

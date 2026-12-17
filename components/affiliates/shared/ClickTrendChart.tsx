@@ -96,8 +96,9 @@ function Segmented<K extends string | number>({
             aria-pressed={active}
             data-choice={String(c.key)}
             onClick={() => onChange(c.key)}
-            className={`shrink-0 rounded-full px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors sm:px-3.5 ${
-              active ? "bg-[#20282c] text-white" : "text-[#64717a] hover:text-[#20282c]"
+            // The focus ring is drawn inside the button (negative outline offset) so the scrolling pill never clips it.
+            className={`shrink-0 rounded-full px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 sm:px-3.5 ${
+              active ? "bg-[#20282c] text-white focus-visible:outline-white" : "text-[#64717a] hover:text-[#20282c] focus-visible:outline-[#20282c]"
             }`}
           >
             {c.label}
