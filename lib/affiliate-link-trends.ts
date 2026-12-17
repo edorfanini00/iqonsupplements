@@ -116,6 +116,15 @@ export interface MomSeries {
   daily: MomReading[] | null;
 }
 
+/**
+ * Percentage change from `previous` to `current`, one decimal, or null when
+ * there is nothing to compare against (previous 0 or not finite). Never divides by zero (same as Health).
+ */
+export function percentChange(current: number, previous: number): number | null {
+  if (!Number.isFinite(current) || !Number.isFinite(previous) || previous === 0) return null;
+  return Math.round(((current - previous) / Math.abs(previous)) * 1000) / 10;
+}
+
 /** "Up 12.5%" / "Down 3.0%" / "No change", or in points for the conversion: "Down 0.6 pts" (sentence case, no symbols the UI does not draw). */
 export function changeText(value: number, unit: "percent" | "points" = "percent"): string {
   if (value === 0) return "No change";

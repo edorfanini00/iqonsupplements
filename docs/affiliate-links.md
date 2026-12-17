@@ -115,7 +115,7 @@ Dec 16, 2026 (New York, the T39 reset; `LINK_TRACKING_START_DAY` in `lib/affilia
 never when orders exceed clicks and never above 100% ("Not enough clicks yet" otherwise), and until last month lies entirely
 after the tracking start every month over month tile says "Tracking started Dec 16, 2026" (no percentage before a full
 prior period exists; a previous period of 0 reads "None in the same days last month"). `components/affiliates/shared/ClickTrendChart.tsx`
-(plain SVG: bars for clicks, the conversion line on the right axis, 7 / 30 / 90 days, "Both links" / "Peptides" /
+(plain SVG, redesigned on the owner's steer of Dec 16 2026, T41: the headline total for the range with its change against the same number of days before, only when they were all tracked, a smooth monotone area in the brand ink with a soft gradient, Clicks / Conversion tabs instead of a second axis, three faint gridlines, start / middle / end dates, a crosshair with a floating card on hover, tap or arrow keys, a reveal that prefers-reduced-motion turns off, "First clicks will show here" on a flat baseline when the range is empty; 7 / 30 / 90 days, "Both links" / "Peptides" /
 "Supplements & Skincare", a summary sentence and a pointer readout, fits 390px) and `components/affiliates/shared/MomTiles.tsx`
 (five tiles: clicks, orders with code, conversion, sales, commission earned; up or down arrow with "Up 12.5%" / "Down 3.0%" /
 "No change" in the theme's neutral colors, never green or red; the conversion's change is in percentage points when Health

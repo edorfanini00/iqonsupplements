@@ -305,7 +305,7 @@ function AdminLinkClicksView() {
         {data && data.trend !== undefined ? (
           <div className="mt-8 border-t border-[#20282c]/10 pt-6" data-testid="admin-link-clicks-trend">
             <h3 className="text-sm font-medium leading-5 text-[#20282c]">Daily clicks, all affiliates</h3>
-            <p className="mt-1 mb-4 text-xs leading-4 text-[#64717a]">Clicks per day on every affiliate&apos;s links with the conversion (orders per click) as a line.</p>
+            <p className="mt-1 mb-4 text-xs leading-4 text-[#64717a]">Clicks per day on every affiliate&apos;s links. Switch to Conversion for orders per click.</p>
             <ClickTrendChart trend={data.trend} hasDaily link={totalsLink} onLinkChange={setTotalsLink} testId="admin-click-trend" />
           </div>
         ) : null}
