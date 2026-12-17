@@ -162,8 +162,16 @@ test("a customer read slower than its budget is abandoned: the sign-in completes
   jar.cookies.set("iqon_affiliate_code", "GRACIE10");
   const login = jar.take(await handlers.loginRoute(request("/account/login", jar), { ...t.deps, env: relayEnv, fetcher }));
   const callback = new URL(t.provider.authorize(location(login), CUSTOMER_NEW));
+  // AbortSignal.timeout keeps its timer unreferenced, so with nothing else pending the test runner would see an idle
+  // event loop and cancel this test before the budget fires (as CI did); a referenced timer holds the loop open.
+  const keepAlive = setInterval(() => {}, 250);
   const started = Date.now();
-  const done = jar.take(await handlers.callbackRoute(request(callback.pathname + callback.search, jar), { ...t.deps, env: relayEnv, fetcher }));
+  let done: Response;
+  try {
+    done = jar.take(await handlers.callbackRoute(request(callback.pathname + callback.search, jar), { ...t.deps, env: relayEnv, fetcher }));
+  } finally {
+    clearInterval(keepAlive);
+  }
   const waited = Date.now() - started;
   assert.equal(location(done), "/account");
   assert.ok(jar.cookies.has(SESSION_COOKIE));
