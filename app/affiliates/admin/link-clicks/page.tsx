@@ -20,7 +20,10 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Download, MousePointerClick, Search } 
 import { EmptyState, PageHeader } from "@/components/affiliates/shared/ui";
 import { formatCount, PeriodStat, PeriodSwitcher } from "@/components/affiliates/shared/LinkClicksPeriod";
 import {
+  conversionLabel,
   conversionPercent,
+  LINK_TRACKING_START_LABEL,
+  sumCounts,
   DEFAULT_LINK_PERIOD,
   LINK_LABELS,
   type LinkPeriod,
@@ -54,7 +57,7 @@ interface Row {
   dailyClicks: number | null;
   totalClicks: number | null;
   orders: number | null;
-  /** Orders per click (0..n), null when there were no clicks or a measure is unavailable. */
+  /** Orders per click (0..1) when a rate is shown (conversionPercent rule), null otherwise; sort key only. */
   conversion: number | null;
 }
 
@@ -62,13 +65,13 @@ type SortKey = "healthClicks" | "dailyClicks" | "totalClicks" | "orders" | "conv
 const PAGE_SIZE = 50;
 
 const at = (c: WindowCounts | null, period: LinkPeriod) => (c ? c[period] : null);
-const add = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
 
 function toRow(a: AffiliateEntry, period: LinkPeriod): Row {
   const healthClicks = at(a.health.clicks, period);
   const dailyClicks = at(a.daily.clicks, period);
-  const totalClicks = add(healthClicks, dailyClicks);
-  const orders = add(at(a.health.orders, period), at(a.daily.orders, period));
+  // The same helper the affiliate's own card uses, so a row here equals that affiliate's view.
+  const totalClicks = sumCounts([a.health.clicks, a.daily.clicks], period);
+  const orders = sumCounts([a.health.orders, a.daily.orders], period);
   return {
     id: a.id,
     name: a.name,
@@ -78,13 +81,12 @@ function toRow(a: AffiliateEntry, period: LinkPeriod): Row {
     dailyClicks,
     totalClicks,
     orders,
-    conversion: totalClicks === null || orders === null || totalClicks === 0 ? null : orders / totalClicks,
+    conversion: totalClicks === null || orders === null || conversionPercent(totalClicks, orders) === null ? null : orders / totalClicks,
   };
 }
 
 const cell = (value: number | null) => (value === null ? "Not available" : formatCount(value));
-const conversionText = (row: Row) =>
-  row.totalClicks === null || row.orders === null ? "Not available" : (conversionPercent(row.totalClicks, row.orders) ?? "No clicks");
+const conversionText = (row: Row) => conversionLabel(row.totalClicks, row.orders);
 
 type Sort = { key: SortKey; dir: "asc" | "desc" };
 
@@ -163,16 +165,11 @@ function AdminLinkClicksView() {
   const rows = useMemo(() => (data ? data.affiliates.map((a) => toRow(a, period)) : []), [data, period]);
 
   const totals = useMemo(() => {
-    let clicks: number | null = 0;
-    let orders: number | null = 0;
-    for (const r of rows) {
-      clicks = add(clicks, r.totalClicks);
-      orders = add(orders, r.orders);
-    }
-    if (!data?.clicksAvailable) clicks = null;
-    if (!data?.ordersAvailable) orders = null;
-    return { clicks, orders, conversion: clicks === null || orders === null ? null : (conversionPercent(clicks, orders) ?? "No clicks") };
-  }, [rows, data]);
+    // Totals are the sum of the rows through the same helper, so totals = rows = CSV = each affiliate's own view.
+    const clicks = !data?.clicksAvailable ? null : sumCounts(data.affiliates.flatMap((a) => [a.health.clicks, a.daily.clicks]), period);
+    const orders = !data?.ordersAvailable ? null : sumCounts(data.affiliates.flatMap((a) => [a.health.orders, a.daily.orders]), period);
+    return { clicks, orders, conversion: conversionLabel(clicks, orders) };
+  }, [data, period]);
 
   const sorted = useMemo(() => sortRows(rows, search, sort), [rows, search, sort]);
 
@@ -203,7 +200,7 @@ function AdminLinkClicksView() {
       <PageHeader
         eyebrow="Affiliates"
         title="Link clicks"
-        description="Clicks on every affiliate's share links, the orders that used their codes and the conversion, by period."
+        description={`Clicks on every affiliate's share links, the orders placed with their codes and the conversion, by period. ${LINK_TRACKING_START_LABEL}, when link tracking started from zero.`}
         actions={
           <a
             href={exportHref}
@@ -221,13 +218,13 @@ function AdminLinkClicksView() {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <h2 className="text-sm font-medium leading-5 text-[#20282c]">All affiliates</h2>
-            <p className="mt-1 text-sm leading-5 text-[#64717a]">Both links, New York days. Repeat clicks within 30 minutes and link previews are not counted.</p>
+            <p className="mt-1 text-sm leading-5 text-[#64717a]">Both links, New York days. {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Repeat clicks within 30 minutes and link previews are not counted. Conversion shows from 20 clicks.</p>
           </div>
           <PeriodSwitcher value={period} onChange={(p) => { setPeriod(p); setPage(0); }} className="lg:shrink-0" />
         </div>
         <div className="mt-6 grid grid-cols-2 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-totals" data-period={period}>
-          <PeriodStat label="Clicks" value={data ? totals.clicks : null} measure="clicks" testId="link-clicks-total-clicks" />
-          <PeriodStat label="Orders" value={data ? totals.orders : null} measure="orders" testId="link-clicks-total-orders" />
+          <PeriodStat label="Clicks" labelOne="Click" value={data ? totals.clicks : null} measure="clicks" testId="link-clicks-total-clicks" />
+          <PeriodStat label="Orders with their codes" labelOne="Order with their codes" value={data ? totals.orders : null} measure="orders" testId="link-clicks-total-orders" />
           <PeriodStat label="Conversion" value={data ? totals.conversion : null} measure="conversion" testId="link-clicks-total-conversion" />
         </div>
       </section>
@@ -277,7 +274,7 @@ function AdminLinkClicksView() {
                   <CardStat label="Total clicks" value={r.totalClicks} />
                 </div>
                 <p className="mt-3 text-xs text-[#64717a]">
-                  Orders <span className="font-mono tabular-nums text-[#20282c]">{cell(r.orders)}</span>
+                  {r.orders === 1 ? "Order" : "Orders"} <span className="font-mono tabular-nums text-[#20282c]">{cell(r.orders)}</span>
                   <span className="mx-2">·</span>
                   Conversion <span className="font-mono tabular-nums text-[#20282c]">{conversionText(r)}</span>
                 </p>

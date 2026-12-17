@@ -84,8 +84,53 @@ export const DEFAULT_LINK_PERIOD: LinkPeriod = "d30";
 export const isWindowCounts = (v: unknown): v is WindowCounts =>
   !!v && typeof v === "object" && LINK_PERIODS.every((p) => Number.isFinite((v as Record<string, unknown>)[p.key]));
 
-/** Orders per click as "9.1%" (one decimal); null when there were no clicks. Not capped: several orders per click is a real reading. */
+/**
+ * Link tracking starts from zero on this New York day (owner, 2026-12-16: "everything needs to start from zero for the
+ * links"). IQON Health counts only clicks and code orders on or after it (its lib/affiliates/link-clicks.ts
+ * LINK_TRACKING_START), so the numbers this portal relays already respect it; the copy here says so. "All time" means
+ * since this day.
+ */
+export const LINK_TRACKING_START_DAY = "2026-12-16";
+export const LINK_TRACKING_START_LABEL = "Since Dec 16, 2026";
+
+/** A conversion rate is shown only from this many clicks (owner, Dec 16: accurate, never a made-up percentage). */
+export const CONVERSION_MIN_CLICKS = 20;
+export const CONVERSION_NOT_ENOUGH = "Not enough clicks yet";
+export const MEASURE_UNAVAILABLE = "Not available";
+
+/**
+ * Orders per click as "9.1%" (one decimal), the same rule as IQON Health: only from CONVERSION_MIN_CLICKS clicks and
+ * never above 100%; null when there are too few clicks or more orders than clicks (code orders are not tied to the link,
+ * so the live "2 clicks, 64 orders, 3,200%" reading is not a rate).
+ */
 export function conversionPercent(clicks: number, orders: number): string | null {
-  if (!(clicks > 0)) return null;
-  return `${((orders / clicks) * 100).toFixed(1)}%`;
+  if (!(clicks >= CONVERSION_MIN_CLICKS) || !(orders >= 0) || orders > clicks) return null;
+  const pct = Math.min(100, (orders / clicks) * 100);
+  return `${pct.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+}
+
+/** What a conversion slot shows: the rate, "Not enough clicks yet", or "Not available" when a measure could not be read. */
+export function conversionLabel(clicks: number | null, orders: number | null): string {
+  if (clicks === null || orders === null) return MEASURE_UNAVAILABLE;
+  return conversionPercent(clicks, orders) ?? CONVERSION_NOT_ENOUGH;
+}
+
+/** Exact count with thousands separators, never rounded or abbreviated ("1", "9,999", "12,345"). */
+export function formatCount(value: number): string {
+  return value.toLocaleString("en-US", { maximumFractionDigits: 0, useGrouping: true });
+}
+
+/** Singular label for an exact count of 1 ("1 click"), plural otherwise. */
+export function countLabel(value: number, one: string, many: string): string {
+  return value === 1 ? one : many;
+}
+
+/** Sum one window over several counters; null (unavailable) as soon as one counter could not be read, never a partial total. */
+export function sumCounts(entries: readonly (WindowCounts | null | undefined)[], period: LinkPeriod): number | null {
+  let total = 0;
+  for (const e of entries) {
+    if (!e) return null;
+    total += e[period];
+  }
+  return total;
 }
