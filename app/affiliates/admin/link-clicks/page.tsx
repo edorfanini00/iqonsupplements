@@ -569,7 +569,7 @@ function AffiliatePanel({ name, detail, testId }: { name: string; detail: Affili
   const [link, setLink] = useState<LinkChoice>("combined");
   const hasDaily = !!detail?.trend?.daily || !!detail?.mom?.daily;
   return (
-    <div className="mt-4 rounded-lg border border-[#20282c]/10 bg-white/60 p-4 sm:p-5" data-testid={testId} aria-label={`${name} trend`}>
+    <div className="mt-4 border-t border-[#20282c]/10 pt-4 sm:rounded-lg sm:border sm:bg-white/60 sm:p-5" data-testid={testId} aria-label={`${name} trend`}>
       {detail === undefined ? (
         <p role="status" className="text-xs leading-5 text-[#64717a]">Loading {name}&apos;s trend…</p>
       ) : detail === null ? (

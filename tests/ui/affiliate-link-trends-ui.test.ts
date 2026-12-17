@@ -140,6 +140,12 @@ it("chart: bars per day from the tracking start, a conversion line only for days
   expect(chart.textContent).toContain("The conversion line is drawn for days with at least 20 clicks and no more orders than clicks.");
   expect([...screen.getByRole("group", { name: "Link" }).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Both links", "Peptides", "Supplements & Skincare"]);
   expect([...screen.getByRole("group", { name: "Range" }).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["7 days", "30 days", "90 days"]);
+  // One row at 390 px (owner, Dec 16): the pill never wraps a label onto a second line; it scrolls sideways instead.
+  const pill = screen.getByRole("group", { name: "Link" });
+  expect(pill.className).toContain("flex-nowrap");
+  expect(pill.className).toContain("overflow-x-auto");
+  expect(pill.className).not.toContain("flex-wrap");
+  for (const b of pill.querySelectorAll("button")) expect(b.className).toMatch(/shrink-0 .*whitespace-nowrap/);
   fireEvent.click(screen.getByRole("button", { name: "Supplements & Skincare" }));
   expect(chart.getAttribute("data-link")).toBe("daily");
   expect(screen.getByTestId("t-summary").textContent).toBe("Last 30 days: 16 clicks, 1 order with code, conversion: Not enough clicks yet.");

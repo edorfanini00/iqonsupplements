@@ -81,7 +81,12 @@ function Segmented<K extends string | number>({
   testId: string;
 }) {
   return (
-    <div role="group" aria-label={label} data-testid={testId} className="inline-flex max-w-full flex-wrap gap-1 rounded-full bg-[#20282c]/[0.06] p-1">
+    <div
+      role="group"
+      aria-label={label}
+      data-testid={testId}
+      className="inline-flex max-w-full flex-nowrap gap-1 overflow-x-auto rounded-full bg-[#20282c]/[0.06] p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+    >
       {choices.map((c) => {
         const active = c.key === value;
         return (
@@ -91,7 +96,7 @@ function Segmented<K extends string | number>({
             aria-pressed={active}
             data-choice={String(c.key)}
             onClick={() => onChange(c.key)}
-            className={`rounded-full px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors sm:px-3.5 ${
+            className={`shrink-0 rounded-full px-1.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors sm:px-3.5 ${
               active ? "bg-[#20282c] text-white" : "text-[#64717a] hover:text-[#20282c]"
             }`}
           >
@@ -255,7 +260,7 @@ export function ClickTrendChart({
 
   return (
     <div data-testid={testId} data-range={range} data-link={link}>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center">
         <RangeSelector value={range} onChange={setRange} />
         <LinkSelector value={link} onChange={setLink} hasDaily={hasDaily} />
       </div>
