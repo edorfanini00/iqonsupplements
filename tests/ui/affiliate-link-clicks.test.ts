@@ -4,7 +4,19 @@ import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { captureAffiliateLink } from "../../lib/affiliate-links.server";
-import { isCountableClick, isRepeatClick, LINK_CLICK_SEEN_COOKIE, readCookie } from "../../lib/affiliate-link-clicks";
+import {
+  conversionLabel,
+  conversionPercent,
+  countLabel,
+  formatCount,
+  isCountableClick,
+  isRepeatClick,
+  LINK_CLICK_SEEN_COOKIE,
+  LINK_TRACKING_START_DAY,
+  LINK_TRACKING_START_LABEL,
+  readCookie,
+  sumCounts,
+} from "../../lib/affiliate-link-clicks";
 import { reportLinkClick, signClickRelay, LINK_CLICK_REPORT_TIMEOUT_MS } from "../../lib/affiliate-link-clicks.server";
 import type { AffiliateCodeCheck } from "../../lib/affiliate-links";
 
@@ -89,6 +101,25 @@ describe("which landings count", () => {
     });
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe(`${ORIGIN}/collections/all`);
+  });
+  it("display helpers match IQON Health's rules (T39): tracking start copy, conversion floor 20 and cap 100%, exact counts, 1 click", () => {
+    expect(LINK_TRACKING_START_DAY).toBe("2026-12-17");
+    expect(LINK_TRACKING_START_LABEL).toBe("Since Dec 17, 2026");
+    expect(conversionPercent(2, 64)).toBeNull(); // the live 3,200% shape
+    expect(conversionLabel(2, 64)).toBe("Not enough clicks yet");
+    expect(conversionPercent(19, 1)).toBeNull();
+    expect(conversionPercent(20, 2)).toBe("10.0%");
+    expect(conversionPercent(20, 20)).toBe("100.0%");
+    expect(conversionPercent(20, 21)).toBeNull();
+    expect(conversionLabel(1, 0)).toBe("Not enough clicks yet");
+    expect(conversionLabel(null, 1)).toBe("Not available");
+    expect(formatCount(1)).toBe("1");
+    expect(formatCount(9999)).toBe("9,999");
+    expect(countLabel(1, "click", "clicks")).toBe("click");
+    expect(countLabel(2, "click", "clicks")).toBe("clicks");
+    const a = { today: 1, d7: 2, d30: 3, all: 4 };
+    expect(sumCounts([a, a], "all")).toBe(8);
+    expect(sumCounts([a, null], "all")).toBeNull();
   });
   it("pure helpers match IQON Health's rules", () => {
     expect(isCountableClick({ method: "GET", headers: new Headers(BROWSER) })).toBe(true);

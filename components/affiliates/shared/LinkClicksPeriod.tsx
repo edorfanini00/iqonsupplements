@@ -8,9 +8,9 @@
  * 12px labels and secondary text. Same anatomy as IQON Health, this portal's
  * palette (#20282c text, #64717a muted, rounded-lg surfaces).
  */
-import { LINK_PERIODS, type LinkPeriod } from "@/lib/affiliate-link-clicks";
+import { formatCount, LINK_PERIODS, type LinkPeriod } from "@/lib/affiliate-link-clicks";
 
-export const formatCount = (value: number) => value.toLocaleString("en-US");
+export { formatCount };
 
 export function PeriodSwitcher({ value, onChange, className = "" }: { value: LinkPeriod; onChange: (next: LinkPeriod) => void; className?: string }) {
   return (
@@ -34,11 +34,14 @@ export function PeriodSwitcher({ value, onChange, className = "" }: { value: Lin
   );
 }
 
-/** One labelled figure. `value` null means the counter could not be read: the slot says so in words (never a made-up 0, never a dash). */
-export function PeriodStat({ label, value, measure, testId, className = "" }: { label: string; value: number | string | null; measure: string; testId?: string; className?: string }) {
+/**
+ * One labelled figure. `value` null means the counter could not be read: the slot says so in words (never a made-up 0,
+ * never a dash). With `labelOne` the label agrees with an exact count of 1 ("Click" over "1", not "Clicks").
+ */
+export function PeriodStat({ label, labelOne, value, measure, testId, className = "" }: { label: string; labelOne?: string; value: number | string | null; measure: string; testId?: string; className?: string }) {
   return (
     <div className={`min-w-0 ${className}`} data-testid={testId}>
-      <p className="text-xs text-[#64717a]">{label}</p>
+      <p className="text-xs text-[#64717a]">{labelOne !== undefined && value === 1 ? labelOne : label}</p>
       {value === null ? (
         <p className="mt-3 text-xs leading-7 text-[#64717a]" data-measure={measure} data-unavailable="true">
           Not available
