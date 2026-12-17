@@ -12,7 +12,7 @@
  * the shopper still lands normally with the code cookie; the click is just not reported, so a flood on this storefront
  * cannot become a flood of signed POSTs to Health. A limiter error or a limiter slower than its budget fails open.
  */
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { after } from "next/server";
 import { sharedRelayConfig } from "./affiliates/shared-relay";
 import type { RateLimitResult } from "./affiliates/rate-limit";
@@ -22,6 +22,8 @@ type Env = Record<string, string | undefined>;
 type Transport = (input: string | URL, init?: RequestInit) => Promise<Response>;
 
 export const LINK_CLICK_REPORT_PATH = "/api/integrations/body/link-clicks";
+/** Sign ups from share links (T42): one NEW Shopify customer created while the visitor carried the link cookie. */
+export const LINK_SIGNUP_REPORT_PATH = "/api/integrations/body/link-signups";
 export const CLICK_RELAY_TIMESTAMP_HEADER = "x-iqon-click-timestamp";
 export const CLICK_RELAY_SIGNATURE_HEADER = "x-iqon-click-signature";
 export const LINK_CLICK_REPORT_TIMEOUT_MS = 3000;
@@ -67,16 +69,8 @@ export function signClickRelay(secret: string, timestamp: string, body: string):
   return createHmac("sha256", secret).update(`${timestamp}\n${body}`).digest("hex");
 }
 
-/**
- * POST the click to Health. Resolves true only when Health answered 202 with counted:true (its own write succeeded);
- * a 202 with counted:false (Health's write failed, or the code is not a confirmed affiliate code) is not a stored
- * click and must not earn the repeat cookie. Never throws, never waits longer than 3 s.
- */
-export async function reportLinkClick(
-  code: string,
-  source: LinkClickSource,
-  options: { env?: Env; fetch?: Transport; now?: () => number } = {},
-): Promise<boolean> {
+/** One signed POST to Health's relay; resolves true only on `202 {counted:true}`. Never throws, never waits longer than 3 s. */
+async function postSignedReport(path: string, payload: Record<string, unknown>, options: { env?: Env; fetch?: Transport; now?: () => number } = {}): Promise<boolean> {
   let config: ReturnType<typeof sharedRelayConfig>;
   try {
     config = sharedRelayConfig(options.env ?? process.env);
@@ -84,9 +78,9 @@ export async function reportLinkClick(
     return false; // Relay not configured on this deployment: nothing to report to.
   }
   try {
-    const body = JSON.stringify({ code, source });
+    const body = JSON.stringify(payload);
     const timestamp = String(Math.floor((options.now ?? Date.now)() / 1000));
-    const response = await (options.fetch ?? fetch)(new URL(LINK_CLICK_REPORT_PATH, config.health), {
+    const response = await (options.fetch ?? fetch)(new URL(path, config.health), {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -111,6 +105,84 @@ export async function reportLinkClick(
   } catch {
     return false;
   }
+}
+
+/**
+ * POST the click to Health. Resolves true only when Health answered 202 with counted:true (its own write succeeded);
+ * a 202 with counted:false (Health's write failed, or the code is not a confirmed affiliate code) is not a stored
+ * click and must not earn the repeat cookie. Never throws, never waits longer than 3 s.
+ */
+export async function reportLinkClick(
+  code: string,
+  source: LinkClickSource,
+  options: { env?: Env; fetch?: Transport; now?: () => number } = {},
+): Promise<boolean> {
+  return postSignedReport(LINK_CLICK_REPORT_PATH, { code, source }, options);
+}
+
+/*
+ * Sign ups from share links (T42, owner ask Dec 17: "how many sign up from each affiliate's link"). A sign up on this
+ * storefront is the native /account passwordless first login that CREATED a new Shopify customer while the browser
+ * carried the affiliate link cookie (lib/customer-account/link-signup.ts decides). Health keeps the count under the
+ * same attribution rules as its own signup form (active affiliate's code, never the affiliate themselves, never before
+ * the tracking start, once per account). Privacy: the body carries the code, a SHA-256 of the Shopify customer gid
+ * (never the gid) and an HMAC of the account email with the relay secret so Health can refuse the affiliate's own
+ * account without ever receiving the email; Health stores only the hash. No name, IP or user agent travels.
+ */
+
+/** SHA-256 hex of `daily:<customer gid>`: the once-per-account key Health stores (its signupAccountKey("daily", gid)). */
+export function signupAccountKey(customerGid: string): string {
+  return createHash("sha256").update(`daily:${customerGid}`).digest("hex");
+}
+
+/** HMAC-SHA256 hex of the lowercased, trimmed email with the shared relay secret (Health computes the same for the affiliate). */
+export function signupEmailHmac(secret: string, email: string): string {
+  return createHmac("sha256", secret).update(email.trim().toLowerCase()).digest("hex");
+}
+
+/**
+ * Report one new customer to Health. Resolves true only when Health counted it (202 counted:true); an unknown or paused
+ * code, the affiliate's own account and an already counted account all answer counted:false. Never throws.
+ */
+export async function reportLinkSignup(
+  code: string,
+  customerGid: string,
+  email: string | null,
+  options: { env?: Env; fetch?: Transport; now?: () => number } = {},
+): Promise<boolean> {
+  let secret: string;
+  try {
+    secret = sharedRelayConfig(options.env ?? process.env).secret;
+  } catch {
+    return false;
+  }
+  const emailHmac = email && email.trim() ? signupEmailHmac(secret, email) : null;
+  return postSignedReport(LINK_SIGNUP_REPORT_PATH, { accountKey: signupAccountKey(customerGid), code, emailHmac }, options);
+}
+
+/**
+ * Report a sign up without holding the sign-in redirect for more than LINK_CLICK_WRITE_BUDGET_MS: a slower report is
+ * handed to next/server `after` so it still finishes (3 s timeout). The answer is only logged; nothing depends on it.
+ */
+export async function reportLinkSignupWithinBudget(
+  code: string,
+  customerGid: string,
+  email: string | null,
+  options: Parameters<typeof reportLinkSignup>[3] & { budgetMs?: number } = {},
+): Promise<boolean> {
+  const pending = reportLinkSignup(code, customerGid, email, options);
+  let settled = false;
+  const markSettled = () => { settled = true; };
+  void pending.then(markSettled, markSettled);
+  const accepted = await withinBudget(pending, options.budgetMs ?? LINK_CLICK_WRITE_BUDGET_MS, false);
+  if (!settled) {
+    try {
+      after(() => pending.then(() => undefined));
+    } catch {
+      void pending.catch(() => {});
+    }
+  }
+  return accepted;
 }
 
 /** Resolves whether Health accepted the click within the budget; anything else (void, true) counts as accepted. */

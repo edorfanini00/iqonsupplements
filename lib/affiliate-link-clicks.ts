@@ -115,6 +115,18 @@ export function conversionLabel(clicks: number | null, orders: number | null): s
   return conversionPercent(clicks, orders) ?? CONVERSION_NOT_ENOUGH;
 }
 
+/**
+ * Sign ups per click (T42), the same rule as the conversion rate (IQON Health's signupRatePercent): a percentage only
+ * from CONVERSION_MIN_CLICKS clicks, never above 100%, null otherwise. A sign up is a new account created after
+ * arriving through the link, counted once per account by IQON Health.
+ */
+export const signupRatePercent = conversionPercent;
+/** What a sign up rate slot shows: the rate, "Not enough clicks yet", or "Not available" when a measure could not be read. */
+export function signupRateLabel(clicks: number | null, signups: number | null): string {
+  if (clicks === null || signups === null) return MEASURE_UNAVAILABLE;
+  return signupRatePercent(clicks, signups) ?? CONVERSION_NOT_ENOUGH;
+}
+
 /** Exact count with thousands separators, never rounded or abbreviated ("1", "9,999", "12,345"). */
 export function formatCount(value: number): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: 0, useGrouping: true });

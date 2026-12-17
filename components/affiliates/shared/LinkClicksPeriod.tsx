@@ -8,7 +8,7 @@
  * 12px labels and secondary text. Same anatomy as IQON Health, this portal's
  * palette (#20282c text, #64717a muted, rounded-lg surfaces).
  */
-import { formatCount, LINK_PERIODS, type LinkPeriod } from "@/lib/affiliate-link-clicks";
+import { formatCount, LINK_PERIODS, MEASURE_UNAVAILABLE, type LinkPeriod } from "@/lib/affiliate-link-clicks";
 
 export { formatCount };
 
@@ -42,9 +42,15 @@ export function PeriodStat({ label, labelOne, value, measure, testId, className 
   return (
     <div className={`min-w-0 ${className}`} data-testid={testId}>
       <p className="text-xs text-[#64717a]">{labelOne !== undefined && value === 1 ? labelOne : label}</p>
-      {value === null ? (
+      {value === null || value === MEASURE_UNAVAILABLE ? (
+        // Null, or the words the conversion slot gets when a counter is down: the same muted style as the Clicks tile beside it.
         <p className="mt-3 text-xs leading-7 text-[#64717a]" data-measure={measure} data-unavailable="true">
-          Not available
+          {MEASURE_UNAVAILABLE}
+        </p>
+      ) : typeof value === "string" && !/\d/.test(value) ? (
+        // A sentence ("Not enough clicks yet") reads as a sentence, not as a numeral; it wraps cleanly at 390 px.
+        <p className="mt-3 text-sm font-medium leading-7 text-[#20282c]" data-measure={measure} data-sentence="true">
+          {value}
         </p>
       ) : (
         <p className="mt-3 font-mono text-[28px] font-medium leading-7 tabular-nums text-[#20282c]" data-measure={measure}>

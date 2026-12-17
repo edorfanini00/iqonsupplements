@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 // Daily portal read-outs of the share-link counters kept by IQON Health (owner steer 2 and 3, 2026-12-16): the dashboard
-// card (one period switcher, summary row, one card per link with clicks, orders and conversion), the admin roster Clicks
+// card (one period switcher, summary row, one card per link with clicks, sign ups (T42), orders, conversion and sign up
+// rate), the admin roster Clicks
 // column (total only, linked to the Link clicks view) and the admin Link clicks view (all affiliates). Synthetic data.
 import { afterEach, expect, it, vi } from "vitest";
 import React from "react";
@@ -22,8 +23,8 @@ const counts = (today: number, d7: number, d30: number, all: number) => ({ today
 const payload = {
   timeZone: "America/New_York",
   today: "2026-12-16",
-  health: { code: "GRACIE15", url: "https://www.iqonhealth.com/r/GRACIE15", clicks: counts(2, 9, 31, 120), orders: counts(0, 1, 4, 11) },
-  daily: { code: "GRACIE10", url: "https://www.iqondaily.com/r/GRACIE10", clicks: counts(1, 5, 12, 1234), orders: null },
+  health: { code: "GRACIE15", url: "https://www.iqonhealth.com/r/GRACIE15", clicks: counts(2, 9, 31, 120), orders: counts(0, 1, 4, 11), signups: counts(1, 3, 6, 30) },
+  daily: { code: "GRACIE10", url: "https://www.iqondaily.com/r/GRACIE10", clicks: counts(1, 5, 12, 1234), orders: null, signups: counts(0, 1, 2, 15) },
 };
 const measure = (testId: string, name: string) => screen.getByTestId(testId).querySelector(`[data-measure="${name}"]`)?.textContent;
 const pick = (label: string) => fireEvent.click(screen.getByRole("button", { name: label }));
@@ -43,11 +44,19 @@ it("dashboard card: one period switcher drives the summary and one card per link
   expect(measure("link-clicks-health-stats", "clicks")).toBe("31");
   expect(measure("link-clicks-health-stats", "orders")).toBe("4");
   expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 12.9%");
+  // Sign ups (T42): the same helper as the conversion, so 6 on 31 clicks is a rate and 2 on 12 is not yet.
+  expect(measure("link-clicks-summary", "signups")).toBe("8");
+  expect(measure("link-clicks-health-stats", "signups")).toBe("6");
+  expect(measure("link-clicks-health-stats", "signup-rate")).toBe("Sign up rate 19.4%");
+  expect(measure("link-clicks-daily-stats", "signups")).toBe("2");
+  expect(measure("link-clicks-daily-stats", "signup-rate")).toBe("Not enough clicks yet for a sign up rate.");
   expect(measure("link-clicks-daily-stats", "clicks")).toBe("12");
   expect(measure("link-clicks-daily-stats", "orders")).toBe("Not available");
   expect(measure("link-clicks-daily-stats", "conversion")).toBe("Conversion is not available right now.");
   pick("All time");
   expect(measure("link-clicks-summary", "clicks")).toBe("1,354");
+  expect(measure("link-clicks-summary", "signups")).toBe("45");
+  expect(measure("link-clicks-daily-stats", "signup-rate")).toBe("Sign up rate 1.2%");
   expect(measure("link-clicks-health-stats", "clicks")).toBe("120");
   expect(measure("link-clicks-health-stats", "orders")).toBe("11");
   expect(measure("link-clicks-daily-stats", "clicks")).toBe("1,234");
@@ -55,6 +64,10 @@ it("dashboard card: one period switcher drives the summary and one card per link
   expect(measure("link-clicks-health-stats", "clicks")).toBe("2");
   // Under 20 clicks there is no rate (IQON Health rule), the counts stay.
   expect(measure("link-clicks-health-stats", "conversion")).toBe("Not enough clicks yet for a conversion rate.");
+  // One sign up reads "Sign up 1" (no "1 sign ups"), and the summary adds the links.
+  expect(measure("link-clicks-health-stats", "signups")).toBe("1");
+  expect(screen.getByTestId("link-clicks-health-stats").querySelector('[data-measure="signups"]')?.parentElement?.querySelector("p")?.textContent).toBe("Sign up");
+  expect(measure("link-clicks-summary", "signups")).toBe("1");
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(screen.getByTestId("link-clicks-card").textContent).not.toMatch(/[–—]/);
   // Owner steer: "Peptides" (iqonhealth.com) and "Supplements & Skincare" (iqondaily.com), not brand names.
@@ -154,23 +167,45 @@ it("dashboard card (T39): exact counts since the tracking start; 1 click reads '
   const note = screen.getByTestId("link-clicks-note").textContent ?? "";
   expect(note).toContain("Since Dec 16, 2026, when link tracking started: all time means since then.");
   expect(note).toContain("Orders are orders placed with that link's code since then.");
-  expect(note).toContain("Conversion shows from 20 clicks.");
+  expect(note).toContain("Sign ups are new accounts created after arriving through that link, counted once each.");
+  expect(note).toContain("Conversion and sign up rate show from 20 clicks.");
   expect(screen.getByTestId("link-clicks-card").textContent).not.toMatch(/[–—]/);
 });
 
-const adminEntry = (id: string, name: string, code: string, dailyCode: string | null, health: [number, number, number, number], daily: [number, number, number, number], orders: [number, number, number, number]) => ({
+it("dashboard card (T42): sign ups an older Health never sent or could not read say 'Not available', never 0; the rate is capped at 100%", async () => {
+  // Response.json drops undefined keys: the payload arrives without `signups`, as from an older Health.
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...payload, health: { ...payload.health, signups: undefined }, daily: { ...payload.daily, signups: undefined } })));
+  render(React.createElement(LinkClicksCard));
+  await screen.findByTestId("link-clicks-health");
+  expect(measure("link-clicks-summary", "signups")).toBe("Not available");
+  expect(measure("link-clicks-health-stats", "signups")).toBe("Not available");
+  expect(measure("link-clicks-health-stats", "signup-rate")).toBe("Sign up rate is not available right now.");
+  expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 12.9%");
+  cleanup();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...payload, health: { ...payload.health, signups: null }, daily: { ...payload.daily, clicks: counts(0, 0, 0, 20), signups: counts(0, 0, 0, 20) } })));
+  render(React.createElement(LinkClicksCard));
+  await screen.findByTestId("link-clicks-health");
+  expect(measure("link-clicks-health-stats", "signups")).toBe("Not available");
+  pick("All time");
+  expect(measure("link-clicks-daily-stats", "signup-rate")).toBe("Sign up rate 100.0%");
+  expect(measure("link-clicks-summary", "signups")).toBe("Not available");
+});
+
+type Four = [number, number, number, number];
+const adminEntry = (id: string, name: string, code: string, dailyCode: string | null, health: Four, daily: Four, orders: Four, signups: Four = [0, 0, 0, 0]) => ({
   id, name, code, dailyCode, status: "active",
-  health: { clicks: counts(...health), orders: counts(...orders) },
-  daily: { clicks: counts(...daily), orders: counts(0, 0, 0, 0) },
+  health: { clicks: counts(...health), orders: counts(...orders), signups: counts(...signups) },
+  daily: { clicks: counts(...daily), orders: counts(0, 0, 0, 0), signups: counts(0, 0, 0, 0) },
 });
 const adminPayload = {
-  ok: true, timeZone: "America/New_York", today: "2026-12-16", clicksAvailable: true, ordersAvailable: true,
+  ok: true, timeZone: "America/New_York", today: "2026-12-16", clicksAvailable: true, ordersAvailable: true, signupsAvailable: true,
   affiliates: [
-    adminEntry("aff-1", "Gracie Test", "GRACIE15", "GRACIE10", [3, 40, 200, 1200], [0, 2, 9, 34], [1, 4, 18, 96]),
-    adminEntry("aff-2", "Maya Rivera", "MAYA20", null, [10, 60, 150, 900], [5, 20, 100, 400], [0, 2, 30, 100]),
+    adminEntry("aff-1", "Gracie Test", "GRACIE15", "GRACIE10", [3, 40, 200, 1200], [0, 2, 9, 34], [1, 4, 18, 96], [1, 5, 40, 300]),
+    adminEntry("aff-2", "Maya Rivera", "MAYA20", null, [10, 60, 150, 900], [5, 20, 100, 400], [0, 2, 30, 100], [0, 1, 10, 100]),
     adminEntry("aff-3", "Zed Zero", "ZED15", null, [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]),
   ],
 };
+const ADMIN_HEADERS = ["Affiliate", "Code", "Peptides clicks", "Supplements & Skincare clicks", "Total clicks", "Orders", "Conversion", "Sign ups", "Sign up rate"];
 const rowNames = () => [...screen.getByTestId("admin-link-clicks-rows").querySelectorAll("tr")].map((tr) => tr.querySelector("td")?.textContent);
 const total = (name: string) => screen.getByTestId(`link-clicks-total-${name}`).querySelector("[data-measure]")?.textContent;
 
@@ -185,13 +220,21 @@ it("admin Link clicks view: totals, one row per affiliate (sorted, searchable, z
   expect(total("clicks")).toBe("459");
   expect(total("orders")).toBe("48");
   expect(total("conversion")).toBe("10.5%");
+  // Sign ups (T42): totals = sum of rows through the same helper; the rate follows the conversion rule.
+  expect(total("signups")).toBe("50");
+  expect(total("signup-rate")).toBe("10.9%");
   expect(rowNames()).toEqual(["Maya Rivera", "Gracie Test", "Zed Zero"]);
   // Zero clicks in the period: the counts show, the rate reads as not enough clicks (never 0% or "No clicks").
   const zed = [...screen.getByTestId("admin-link-clicks-rows").querySelectorAll("tr")][2];
   expect(zed.querySelector('[data-measure="totalClicks"]')?.textContent).toBe("0");
   expect(zed.querySelector('[data-measure="conversion"]')?.textContent).toBe("Not enough clicks yet");
+  expect(zed.querySelector('[data-measure="signups"]')?.textContent).toBe("0");
+  expect(zed.querySelector('[data-measure="signupRate"]')?.textContent).toBe("Not enough clicks yet");
+  const gracieRow = [...screen.getByTestId("admin-link-clicks-rows").querySelectorAll("tr")][1];
+  expect(gracieRow.querySelector('[data-measure="signups"]')?.textContent).toBe("40");
+  expect(gracieRow.querySelector('[data-measure="signupRate"]')?.textContent).toBe("19.1%");
   expect(document.body.textContent).toContain("Since Dec 16, 2026");
-  expect([...screen.getAllByRole("columnheader")].map((th) => th.textContent)).toEqual(["Affiliate", "Code", "Peptides clicks", "Supplements & Skincare clicks", "Total clicks", "Orders", "Conversion"]);
+  expect([...screen.getAllByRole("columnheader")].map((th) => th.textContent)).toEqual(ADMIN_HEADERS);
   expect(screen.getByRole("columnheader", { name: "Total clicks" }).getAttribute("aria-sort")).toBe("descending");
   expect(screen.getByTestId("admin-link-clicks-rows").querySelector("tr[data-highlight]")?.getAttribute("data-affiliate")).toBe("aff-1");
   const cards = screen.getByTestId("admin-link-clicks-cards").querySelectorAll("li");
@@ -201,10 +244,22 @@ it("admin Link clicks view: totals, one row per affiliate (sorted, searchable, z
   expect(cards[0].textContent).toContain("Supplements & Skincare100");
   expect(cards[0].textContent).toContain("Total clicks250");
   expect(screen.getByTestId("link-clicks-export").getAttribute("href")).toBe("/api/affiliates/admin/link-clicks?format=csv&period=d30");
+  expect(cards[1].textContent).toContain("Sign ups 40");
+  expect(cards[1].textContent).toContain("Sign up rate 19.1%");
   fireEvent.click(within(screen.getByRole("columnheader", { name: "Peptides clicks" })).getByRole("button"));
   expect(rowNames()).toEqual(["Gracie Test", "Maya Rivera", "Zed Zero"]);
+  // Sign ups and the sign up rate sort like the other numeric columns (zero-click affiliates stay last).
+  fireEvent.click(within(screen.getByRole("columnheader", { name: "Sign ups" })).getByRole("button"));
+  expect(screen.getByRole("columnheader", { name: "Sign ups" }).getAttribute("aria-sort")).toBe("descending");
+  expect(rowNames()).toEqual(["Gracie Test", "Maya Rivera", "Zed Zero"]);
+  fireEvent.click(within(screen.getByRole("columnheader", { name: "Sign up rate" })).getByRole("button"));
+  fireEvent.click(within(screen.getByRole("columnheader", { name: "Sign up rate" })).getByRole("button"));
+  expect(screen.getByRole("columnheader", { name: "Sign up rate" }).getAttribute("aria-sort")).toBe("ascending");
+  expect(rowNames()).toEqual(["Maya Rivera", "Gracie Test", "Zed Zero"]);
   fireEvent.click(screen.getByRole("button", { name: "All time" }));
   expect(total("clicks")).toBe("2,534");
+  expect(total("signups")).toBe("400");
+  expect(total("signup-rate")).toBe("15.8%");
   expect(screen.getByTestId("link-clicks-export").getAttribute("href")).toBe("/api/affiliates/admin/link-clicks?format=csv&period=all");
   fireEvent.change(screen.getByLabelText("Search affiliates"), { target: { value: "gracie10" } });
   expect(rowNames()).toEqual(["Gracie Test"]);
@@ -214,6 +269,17 @@ it("admin Link clicks view: totals, one row per affiliate (sorted, searchable, z
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 403 })));
   render(React.createElement(AdminLinkClicksPage));
   expect((await screen.findByRole("alert")).textContent).toContain("not available right now");
+  cleanup();
+  // An older Health (no signups anywhere) and a Health whose sign up table failed both read "Not available", never 0.
+  const older = { ...adminPayload, signupsAvailable: undefined };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...older, affiliates: older.affiliates.map((a) => ({ ...a, health: { clicks: a.health.clicks, orders: a.health.orders }, daily: { clicks: a.daily.clicks, orders: a.daily.orders } })) })));
+  render(React.createElement(AdminLinkClicksPage));
+  await screen.findByTestId("admin-link-clicks-rows");
+  expect(total("signups")).toBe("Not available");
+  expect(total("signup-rate")).toBe("Not available");
+  expect([...screen.getByTestId("admin-link-clicks-rows").querySelectorAll('[data-measure="signups"]')].map((td) => td.textContent)).toEqual(["Not available", "Not available", "Not available"]);
+  expect(screen.getByTestId("admin-link-clicks-rows").querySelector('[data-measure="signupRate"]')?.textContent).toBe("Not available");
+  expect(total("conversion")).toBe("10.5%");
 });
 
 it("admin Link clicks view: the search param arriving after the first render (client-side navigation from the roster) highlights, scrolls and jumps to the row's page", async () => {
@@ -271,6 +337,9 @@ it("admin Link clicks view (T39): totals = sum of rows for every period, exact c
   expect(total("clicks")).toBe("2");
   expect(total("orders")).toBe("64");
   expect(total("conversion")).toBe("Not enough clicks yet");
+  // The sentence reads in sentence type (no 28 px numeral wrap at 390 px), the counts keep the numeral style.
+  expect(screen.getByTestId("link-clicks-total-conversion").querySelector("[data-measure]")?.getAttribute("data-sentence")).toBe("true");
+  expect(screen.getByTestId("link-clicks-total-clicks").querySelector("[data-measure]")?.getAttribute("data-sentence")).toBeNull();
   expect(document.body.textContent).not.toMatch(/3,200/);
   expect(screen.getByTestId("admin-link-clicks-cards").textContent).toContain("Orders 64");
   fireEvent.click(screen.getByRole("button", { name: "7 days" }));
