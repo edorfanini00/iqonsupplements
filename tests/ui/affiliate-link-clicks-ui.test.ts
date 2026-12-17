@@ -152,7 +152,7 @@ it("dashboard card (T39): exact counts since the tracking start; 1 click reads '
   expect(measure("link-clicks-health-stats", "clicks")).toBe("1,200");
   expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 8.0%");
   const note = screen.getByTestId("link-clicks-note").textContent ?? "";
-  expect(note).toContain("Since Dec 17, 2026, when link tracking started: all time means since then.");
+  expect(note).toContain("Since Dec 16, 2026, when link tracking started: all time means since then.");
   expect(note).toContain("Orders are orders placed with that link's code since then.");
   expect(note).toContain("Conversion shows from 20 clicks.");
   expect(screen.getByTestId("link-clicks-card").textContent).not.toMatch(/[–—]/);
@@ -190,7 +190,7 @@ it("admin Link clicks view: totals, one row per affiliate (sorted, searchable, z
   const zed = [...screen.getByTestId("admin-link-clicks-rows").querySelectorAll("tr")][2];
   expect(zed.querySelector('[data-measure="totalClicks"]')?.textContent).toBe("0");
   expect(zed.querySelector('[data-measure="conversion"]')?.textContent).toBe("Not enough clicks yet");
-  expect(document.body.textContent).toContain("Since Dec 17, 2026");
+  expect(document.body.textContent).toContain("Since Dec 16, 2026");
   expect([...screen.getAllByRole("columnheader")].map((th) => th.textContent)).toEqual(["Affiliate", "Code", "Peptides clicks", "Supplements & Skincare clicks", "Total clicks", "Orders", "Conversion"]);
   expect(screen.getByRole("columnheader", { name: "Total clicks" }).getAttribute("aria-sort")).toBe("descending");
   expect(screen.getByTestId("admin-link-clicks-rows").querySelector("tr[data-highlight]")?.getAttribute("data-affiliate")).toBe("aff-1");

@@ -90,8 +90,8 @@ export const isWindowCounts = (v: unknown): v is WindowCounts =>
  * LINK_TRACKING_START), so the numbers this portal relays already respect it; the copy here says so. "All time" means
  * since this day.
  */
-export const LINK_TRACKING_START_DAY = "2026-12-17";
-export const LINK_TRACKING_START_LABEL = "Since Dec 17, 2026";
+export const LINK_TRACKING_START_DAY = "2026-12-16";
+export const LINK_TRACKING_START_LABEL = "Since Dec 16, 2026";
 
 /** A conversion rate is shown only from this many clicks (owner, Dec 16: accurate, never a made-up percentage). */
 export const CONVERSION_MIN_CLICKS = 20;
