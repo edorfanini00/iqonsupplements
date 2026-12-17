@@ -230,6 +230,7 @@ describe("repeat cookie only for an accepted click (T36, review T31 #5)", () => 
   });
 
   it("the default reporter answers false at the write budget when Health is slow, and the POST keeps running", async () => {
+    expect(LINK_CLICK_WRITE_BUDGET_MS).toBe(600); // T36b: a shopper landing never waits longer than this on Health.
     const env = { SHARED_AFFILIATE_HEALTH_ORIGIN: "https://health.test", SHARED_AFFILIATE_PORTAL_ORIGIN: ORIGIN, SHARED_AFFILIATE_RELAY_SECRET: "s".repeat(32) };
     let release!: (r: Response) => void;
     const fetcher = vi.fn(() => new Promise<Response>((resolve) => { release = resolve; }));

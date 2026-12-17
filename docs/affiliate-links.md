@@ -74,9 +74,11 @@ IQON Health's database is the only click store; this storefront only reports. On
   reported, so a flood here cannot become a flood of signed POSTs to Health. A limiter error, or no answer within 250 ms,
   fails open and the click is reported.
 
-The landing waits at most 1.5 s for Health's answer (`LINK_CLICK_WRITE_BUDGET_MS`, the same budget Health's `/r` gives its
-own database write): `lib/affiliate-link-clicks.server.ts` (`reportLinkClickWithinBudget`) resolves false at the budget,
-hands the in-flight POST to `after()` so it finishes after the response (3 second timeout), and swallows every error.
+The landing waits at most 600 ms for Health's answer (`LINK_CLICK_WRITE_BUDGET_MS`; Health's own `/r` gives its database
+write 1.5 s, but a shopper landing here must not hang on a slow Health): `lib/affiliate-link-clicks.server.ts`
+(`reportLinkClickWithinBudget`) resolves false at the budget (fail open: the shopper is redirected with the code cookie and
+without the repeat cookie), hands the in-flight POST to `after()` so it finishes after the response (3 second timeout) and
+still counts on Health, and swallows every error.
 Only a `202` with `counted:true` is an accepted click; `counted:false` (Health's write failed or the code is not yet a
 confirmed affiliate code) sets no repeat cookie, so the next click reports again. It POSTs `{"code","source"}` to Health
 `/api/integrations/body/link-clicks` using the existing relay identity (`x-iqon-portal`, `Origin`, shared secret; the same
