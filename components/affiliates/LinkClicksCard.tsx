@@ -15,7 +15,17 @@
 import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { PeriodStat, PeriodSwitcher } from "@/components/affiliates/shared/LinkClicksPeriod";
-import { conversionPercent, DEFAULT_LINK_PERIOD, isWindowCounts, LINK_LABELS, type LinkPeriod, type WindowCounts } from "@/lib/affiliate-link-clicks";
+import {
+  conversionLabel,
+  conversionPercent,
+  DEFAULT_LINK_PERIOD,
+  isWindowCounts,
+  LINK_LABELS,
+  LINK_TRACKING_START_LABEL,
+  sumCounts,
+  type LinkPeriod,
+  type WindowCounts,
+} from "@/lib/affiliate-link-clicks";
 
 type LinkEntry = { code: string; url: string; clicks: WindowCounts | null; orders: WindowCounts | null };
 type Payload = { timeZone: string; today: string; health: LinkEntry | null; daily: LinkEntry | null };
@@ -36,16 +46,6 @@ const displayParts = (url: string) => {
   return { prefix: shown.slice(0, cut), code: shown.slice(cut) };
 };
 
-/** Sum one window across the shown links; null when any shown link's counter could not be read. */
-function sumWindow(entries: (WindowCounts | null)[], period: LinkPeriod): number | null {
-  let total = 0;
-  for (const e of entries) {
-    if (!e) return null;
-    total += e[period];
-  }
-  return total;
-}
-
 function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LABELS; entry: LinkEntry; testId: string; period: LinkPeriod }) {
   const { label, domain } = LINK_LABELS[link];
   const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
@@ -64,6 +64,7 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
   }
   const clicks = entry.clicks ? entry.clicks[period] : null;
   const orders = entry.orders ? entry.orders[period] : null;
+  // The same read-out every link view shows (IQON Health rule): a percentage only from 20 clicks and never above 100%.
   const conversion = clicks === null || orders === null ? null : conversionPercent(clicks, orders);
   return (
     <div data-testid={testId} className="flex min-w-0 flex-col rounded-lg border border-[#20282c]/10 bg-white/70 p-5 lg:p-6">
@@ -100,11 +101,15 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
       ) : null}
       <div className="mt-6 border-t border-[#20282c]/10 pt-5" data-testid={`${testId}-stats`} data-period={period}>
         <div className="grid grid-cols-2 gap-4">
-          <PeriodStat label="Clicks" value={clicks} measure="clicks" />
-          <PeriodStat label="Orders" value={orders} measure="orders" />
+          <PeriodStat label="Clicks" labelOne="Click" value={clicks} measure="clicks" />
+          <PeriodStat label="Orders with your code" labelOne="Order with your code" value={orders} measure="orders" />
         </div>
         <p className="mt-4 text-xs leading-4 text-[#64717a]" data-measure="conversion">
-          {clicks === null || orders === null ? "Conversion is not available right now." : conversion === null ? "No clicks in this period yet." : `Conversion ${conversion}`}
+          {clicks === null || orders === null
+            ? "Conversion is not available right now."
+            : conversion === null
+              ? `${conversionLabel(clicks, orders)} for a conversion rate.`
+              : `Conversion ${conversion}`}
         </p>
       </div>
     </div>
@@ -135,8 +140,8 @@ export function LinkClicksCard() {
   }, []);
 
   const shown = data && data !== "unavailable" ? [data.health, data.daily].filter((e): e is LinkEntry => !!e) : [];
-  const totalClicks = sumWindow(shown.map((e) => e.clicks), period);
-  const totalOrders = sumWindow(shown.map((e) => e.orders), period);
+  const totalClicks = sumCounts(shown.map((e) => e.clicks), period);
+  const totalOrders = sumCounts(shown.map((e) => e.orders), period);
   const both = data !== null && data !== "unavailable" && !!data.daily;
 
   return (
@@ -161,8 +166,8 @@ export function LinkClicksCard() {
       ) : (
         <>
           <div className="mt-6 grid grid-cols-2 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-summary" data-period={period}>
-            <PeriodStat label="Clicks" value={totalClicks} measure="clicks" testId="link-clicks-total-clicks" />
-            <PeriodStat label="Orders" value={totalOrders} measure="orders" testId="link-clicks-total-orders" />
+            <PeriodStat label="Clicks" labelOne="Click" value={totalClicks} measure="clicks" testId="link-clicks-total-clicks" />
+            <PeriodStat label="Orders with your code" labelOne="Order with your code" value={totalOrders} measure="orders" testId="link-clicks-total-orders" />
           </div>
           <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
             {data.health ? <LinkStats link="health" entry={data.health} testId="link-clicks-health" period={period} /> : null}
@@ -173,8 +178,8 @@ export function LinkClicksCard() {
               Your Supplements &amp; Skincare link appears once your supplements code is confirmed.
             </p>
           ) : null}
-          <p className="mt-4 text-xs leading-4 text-[#64717a]">
-            Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. Repeat clicks from the same browser within 30 minutes and link previews are not counted. Orders are orders that used that link&apos;s code.
+          <p className="mt-4 text-xs leading-4 text-[#64717a]" data-testid="link-clicks-note">
+            {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. Repeat clicks from the same browser within 30 minutes and link previews are not counted. Orders are orders placed with that link&apos;s code since then. Conversion shows from 20 clicks.
           </p>
         </>
       )}
