@@ -74,9 +74,11 @@ IQON Health's database is the only click store; this storefront only reports. On
   reported, so a flood here cannot become a flood of signed POSTs to Health. A limiter error, or no answer within 250 ms,
   fails open and the click is reported.
 
-The landing waits at most 1.5 s for Health's answer (`LINK_CLICK_WRITE_BUDGET_MS`, the same budget Health's `/r` gives its
-own database write): `lib/affiliate-link-clicks.server.ts` (`reportLinkClickWithinBudget`) resolves false at the budget,
-hands the in-flight POST to `after()` so it finishes after the response (3 second timeout), and swallows every error.
+The landing waits at most 600 ms for Health's answer (`LINK_CLICK_WRITE_BUDGET_MS`; Health's own `/r` gives its database
+write 1.5 s, but a shopper landing here must not hang on a slow Health): `lib/affiliate-link-clicks.server.ts`
+(`reportLinkClickWithinBudget`) resolves false at the budget (fail open: the shopper is redirected with the code cookie and
+without the repeat cookie), hands the in-flight POST to `after()` so it finishes after the response (3 second timeout) and
+still counts on Health, and swallows every error.
 Only a `202` with `counted:true` is an accepted click; `counted:false` (Health's write failed or the code is not yet a
 confirmed affiliate code) sets no repeat cookie, so the next click reports again. It POSTs `{"code","source"}` to Health
 `/api/integrations/body/link-clicks` using the existing relay identity (`x-iqon-portal`, `Origin`, shared secret; the same
@@ -106,7 +108,7 @@ on the affiliate's own dashboard. On this storefront a sign up is the native `/a
   Shopify returned none). No email, name, gid, IP or user agent travels; Health stores only the hashes.
 - Health applies the shared rules: the code must belong to an active affiliate, the account must not be the affiliate's
   own, nothing before the tracking start, once per account. It answers `202 {counted:true}` only when it stored the row.
-- Bounded like a click (1.5 s budget, 3 s timeout, `after` handoff); every failure is swallowed. The sign-in response is
+- Bounded like a click (600 ms budget, 3 s timeout, `after` handoff); every failure is swallowed. The sign-in response is
   identical whether or not the report happened. The relay env (`SHARED_AFFILIATE_*`) unset means nothing is sent.
 - No schema change on this storefront; the `affiliate_link_signups` table and its migration live in IQON Health.
 
@@ -133,8 +135,9 @@ Export CSV (Health adds the "Sign ups" and "Sign up rate" columns). The month ov
 measure, second, when Health sends it; the admin month over month table and phone cards always carry the column and show
 "Not available" from an older Health. The trend readout and range sentence add "N sign ups" when the points carry them and
 leave sign ups out when Health says `signupsAvailable: false` (never a made-up 0). On sign-in the one extra customer read
-is abandoned after `LINK_SIGNUP_READ_BUDGET_MS` (1.5 s) and the Health report after `LINK_CLICK_WRITE_BUDGET_MS` (1.5 s),
-so a slow Shopify or Health loses a count and never holds the redirect. Its data is the relayed
+is abandoned after `LINK_SIGNUP_READ_BUDGET_MS` (1.5 s) and the wait on the Health report after `LINK_CLICK_WRITE_BUDGET_MS`
+(600 ms, the same budget as a click; a slower report still finishes in `after` within the 3 s timeout), so a slow Shopify
+or Health never holds the redirect. Its data is the relayed
 `GET /api/affiliates/admin/link-clicks` (`?format=csv&period=` for the export; `lib/affiliates/shared-route-allowlist.ts`),
 which IQON Health answers with the same two queries as the affiliate dashboard, admin session only (401 / 403 enforced
 there). The relay never reflects `Content-Disposition`, so the export anchor carries its own `download` name.

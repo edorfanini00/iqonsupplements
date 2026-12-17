@@ -2,10 +2,10 @@
  * Server-only: report one counted IQON Daily share-link click to IQON Health, the single store for click counts.
  * Uses the existing server-to-server relay identity (x-iqon-portal + Origin + shared secret, the same credential the
  * affiliate relay uses) plus an HMAC-SHA256 of the timestamped body with that secret, so Health accepts it only from
- * this storefront and only fresh. The landing waits at most LINK_CLICK_WRITE_BUDGET_MS for Health's answer (the same
- * budget Health's own /r route gives its database write) so the 30-minute repeat cookie is set only for a click Health
- * accepted; a slower report keeps running after the response (next/server after) and is never awaited further. Every
- * error swallowed. The body is {code, source}: no IP, user agent or visitor id.
+ * this storefront and only fresh. The landing waits at most LINK_CLICK_WRITE_BUDGET_MS (600 ms) for Health's answer so
+ * the 30-minute repeat cookie is set only for a click Health accepted; past the budget the shopper is redirected without
+ * the repeat cookie (fail open) and the report keeps running after the response (next/server after), never awaited
+ * further. Every error swallowed. The body is {code, source}: no IP, user agent or visitor id.
  *
  * Flood guard (T36): one IP may count at most LINK_CLICK_IP_LIMIT clicks per LINK_CLICK_IP_WINDOW_MS through the
  * shared affiliates limiter (lib/affiliates/rate-limit.ts, Postgres-backed so it holds across instances). Over the cap
@@ -27,8 +27,12 @@ export const LINK_SIGNUP_REPORT_PATH = "/api/integrations/body/link-signups";
 export const CLICK_RELAY_TIMESTAMP_HEADER = "x-iqon-click-timestamp";
 export const CLICK_RELAY_SIGNATURE_HEADER = "x-iqon-click-signature";
 export const LINK_CLICK_REPORT_TIMEOUT_MS = 3000;
-/** Longest the landing waits for Health's answer before redirecting without the repeat cookie (mirrors Health's /r). */
-export const LINK_CLICK_WRITE_BUDGET_MS = 1500;
+/**
+ * Longest the landing waits for Health's answer before redirecting without the repeat cookie. 600 ms (T36b): a shopper's
+ * landing must not hang on a slow Health; Health itself gives its own database write 1.5 s, but that wait is Health's, not
+ * this storefront's. A slower report still counts on Health (the POST finishes in `after`); only the repeat cookie is lost.
+ */
+export const LINK_CLICK_WRITE_BUDGET_MS = 600;
 
 /** Counted clicks allowed per IP per window; a person clicking share links never comes near it (same cap as Health). */
 export const LINK_CLICK_IP_LIMIT = 60;

@@ -18,7 +18,7 @@ export const LINK_SIGNUP_CUSTOMER = `query IQONLinkSignupCustomer { customer { i
 
 export const LINK_SIGNUP_MAX_ACCOUNT_AGE_MS = TRANSACTION_TTL_SECONDS * 1000;
 /**
- * Longest the sign-in callback waits for the one extra customer read (the Health report has its own 1.5 s budget): a
+ * Longest the sign-in callback waits for the one extra customer read (the Health report has its own 600 ms budget): a
  * slow Customer Account API loses a count, never holds the sign-in. Shopify answers this read in well under a second.
  */
 export const LINK_SIGNUP_READ_BUDGET_MS = 1500;
