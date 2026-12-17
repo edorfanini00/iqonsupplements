@@ -67,6 +67,8 @@ export interface TrendSeries {
   days: string[];
   trackingStarted: string;
   ordersAvailable: boolean;
+  /** False when Health could not read the sign up table (T42): the text then leaves sign ups out instead of showing 0. Absent from an older Health. */
+  signupsAvailable?: boolean;
   health: TrendPoint[];
   daily: TrendPoint[] | null;
   combined: TrendPoint[];
@@ -160,8 +162,17 @@ export function asTrendSeries(v: unknown): TrendSeries | null | undefined {
   if (v === undefined) return undefined;
   if (!isRecord(v)) return null;
   if (!Array.isArray(v.days) || !v.days.every(isDay) || !isDay(v.trackingStarted) || typeof v.ordersAvailable !== "boolean") return null;
+  if (v.signupsAvailable !== undefined && typeof v.signupsAvailable !== "boolean") return null;
   if (!isTrendPoints(v.health) || !isTrendPoints(v.combined) || !(v.daily === null || isTrendPoints(v.daily))) return null;
-  return { days: v.days, trackingStarted: v.trackingStarted, ordersAvailable: v.ordersAvailable, health: v.health, daily: v.daily, combined: v.combined };
+  return {
+    days: v.days,
+    trackingStarted: v.trackingStarted,
+    ordersAvailable: v.ordersAvailable,
+    ...(typeof v.signupsAvailable === "boolean" ? { signupsAvailable: v.signupsAvailable } : {}),
+    health: v.health,
+    daily: v.daily,
+    combined: v.combined,
+  };
 }
 
 export const isMomChange = (v: unknown): v is MomChange =>

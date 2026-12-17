@@ -9,7 +9,7 @@ import { prisma } from "../db/prisma";
 import { isDatabaseConfigured } from "../db/database";
 import type { ApiError, SessionState, SubscriptionAction } from "./types";
 import { parseAddress, profileSchema, fieldErrors, subscriptionActionSchema } from "./validation";
-import { LINK_SIGNUP_CUSTOMER, linkSignupCode, newAccountFromSignIn, type LinkSignupCustomer } from "./link-signup";
+import { LINK_SIGNUP_CUSTOMER, LINK_SIGNUP_READ_BUDGET_MS, linkSignupCode, newAccountFromSignIn, type LinkSignupCustomer } from "./link-signup";
 import { reportLinkSignupWithinBudget } from "../affiliate-link-clicks.server";
 import { gid, mapAddress, mapOrderDetail, mapOrderSummary, mapOverview, mapProfile, mapSubscriptionDetail, mapSubscriptionSummary, numericId } from "./view";
 
@@ -143,15 +143,17 @@ async function signedInCustomerId(ctx: Ctx, tokens: CustomerSession["tokens"]) {
 
 /**
  * Sign ups from share links (T42, lib/customer-account/link-signup.ts): with the link cookie present, one extra read of
- * the signed-in customer's creation time and email; a customer created within the login's own lifetime is reported to
- * Health through the signed relay (hash of the gid and an HMAC of the email, never the values). Every failure is
+ * the signed-in customer's creation time and email (abandoned after LINK_SIGNUP_READ_BUDGET_MS); a customer created
+ * within the login's own lifetime is reported to Health through the signed relay (hash of the gid and an HMAC of the
+ * email, never the values), waiting at most LINK_CLICK_WRITE_BUDGET_MS more. Every failure, including a slow read, is
  * swallowed: the sign-in response is the same whether or not the report happened.
  */
 async function reportLinkSignup(ctx: Ctx, request: Request, tokens: CustomerSession["tokens"], customerId: string): Promise<void> {
   try {
     const code = linkSignupCode(request.headers.get("cookie"));
     if (!code) return;
-    const data = await customerGraphql<{customer?: LinkSignupCustomer}>(ctx, {tokens} as CustomerSession, LINK_SIGNUP_CUSTOMER, {});
+    // Bounded: the read is abandoned after LINK_SIGNUP_READ_BUDGET_MS so a slow Customer Account API never holds the redirect.
+    const data = await customerGraphql<{customer?: LinkSignupCustomer}>(ctx, {tokens} as CustomerSession, LINK_SIGNUP_CUSTOMER, {}, LINK_SIGNUP_READ_BUDGET_MS);
     const created = newAccountFromSignIn(data.customer, customerId, ctx.now());
     if (!created) return;
     const counted = await reportLinkSignupWithinBudget(code, customerId, created.email, {env: ctx.env, fetch: ctx.fetcher, now: ctx.now});
@@ -179,11 +181,11 @@ type Handler = (input: {ctx: Ctx; session: CustomerSession; query: Upstream; bod
 
 class Upstream401 extends Error {}
 
-async function customerGraphql<T>(ctx: Ctx, session: CustomerSession, query: string, variables: Record<string, unknown>): Promise<T> {
+async function customerGraphql<T>(ctx: Ctx, session: CustomerSession, query: string, variables: Record<string, unknown>, timeoutMs = 12000): Promise<T> {
   let response: Response;
   try {
     response = await ctx.fetcher(ctx.config.graphqlEndpoint, {
-      method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(12000),
+      method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(timeoutMs),
       headers: providerHeaders(ctx.config, {"Content-Type": "application/json", "Accept": "application/json", "Authorization": session.tokens.accessToken}),
       body: JSON.stringify({query, variables}),
     });

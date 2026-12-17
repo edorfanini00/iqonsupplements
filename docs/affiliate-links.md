@@ -129,8 +129,12 @@ never 0. The admin roster's Clicks column shows the all-time total only, linked 
 admin Link clicks view (`/affiliates/admin/link-clicks`, sidebar item next to Affiliates; steer 3): totals for the period,
 the same switcher, search, a sortable table from 1024px (compact cards on phones) with Peptides clicks, Supplements &
 Skincare clicks, total clicks, orders, conversion, sign ups and sign up rate per affiliate (all sortable), 50 per page, and
-Export CSV (Health adds the "Sign ups" and "Sign up rate" columns). The month over month tiles and table gain a "Sign ups"
-measure, second, when Health sends it. Its data is the relayed
+Export CSV (Health adds the "Sign ups" and "Sign up rate" columns). The month over month tiles gain a "Sign ups"
+measure, second, when Health sends it; the admin month over month table and phone cards always carry the column and show
+"Not available" from an older Health. The trend readout and range sentence add "N sign ups" when the points carry them and
+leave sign ups out when Health says `signupsAvailable: false` (never a made-up 0). On sign-in the one extra customer read
+is abandoned after `LINK_SIGNUP_READ_BUDGET_MS` (1.5 s) and the Health report after `LINK_CLICK_WRITE_BUDGET_MS` (1.5 s),
+so a slow Shopify or Health loses a count and never holds the redirect. Its data is the relayed
 `GET /api/affiliates/admin/link-clicks` (`?format=csv&period=` for the export; `lib/affiliates/shared-route-allowlist.ts`),
 which IQON Health answers with the same two queries as the affiliate dashboard, admin session only (401 / 403 enforced
 there). The relay never reflects `Content-Disposition`, so the export anchor carries its own `download` name.
@@ -145,14 +149,14 @@ after the tracking start every month over month tile says "Tracking started Dec 
 prior period exists; a previous period of 0 reads "None in the same days last month"). `components/affiliates/shared/ClickTrendChart.tsx`
 (plain SVG, redesigned on the owner's steer of Dec 16 2026, T41: the headline total for the range with its change against the same number of days before, only when they were all tracked, a smooth monotone area in the brand ink with a soft gradient, Clicks / Conversion tabs instead of a second axis, three faint gridlines, start / middle / end dates, a crosshair with a floating card on hover, tap or arrow keys, a reveal that prefers-reduced-motion turns off, "First clicks will show here" on a flat baseline when the range is empty; 7 / 30 / 90 days, "Both links" / "Peptides" /
 "Supplements & Skincare", a summary sentence and a pointer readout, fits 390px) and `components/affiliates/shared/MomTiles.tsx`
-(five tiles: clicks, orders with code, conversion, sales, commission earned; up or down arrow with "Up 12.5%" / "Down 3.0%" /
+(six tiles since T42: clicks, sign ups, orders with code, conversion, sales, commission earned; up or down arrow with "Up 12.5%" / "Down 3.0%" /
 "No change" in the theme's neutral colors, never green or red; the conversion's change is in percentage points when Health
 sends `points`, "Down 0.6 pts from 2.7%", T41; one footnote beneath, "Refunds can lower past months.") sit below the link cards
 in `LinkClicksCard.tsx` ("Daily clicks", "Month over month"). In the month tracking began Health's caption reads "Since
 Dec 16, no full month yet to compare"; "Not available" in the conversion slot is set in the muted style like a null counter;
 in the admin roster "Not enough clicks yet" is set in the sentence style so it stays on one line in the phone card; the
 chart's range and link pills draw their focus ring inside the button so the scrolling pill never clips it (all T41). The admin Link clicks view draws every affiliate combined in its totals section, has a second
-table view "Month over month" (five columns sorted by the change, affiliates with nothing to compare last) and opens a row
+table view "Month over month" (six columns since T42, sorted by the change, affiliates with nothing to compare last) and opens a row
 into that affiliate's own chart and tiles through the same relayed path with `?view=trend&affiliate=<id>` (Health enforces
 admin only and answers 400 / 404 for a bad view or id; no allowlist change: the path already relays with its query).
 

@@ -204,7 +204,7 @@ export function LinkClicksCard() {
         </p>
       ) : (
         <>
-          <div className="mt-6 grid grid-cols-2 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-summary" data-period={period}>
+          <div className="mt-6 grid grid-cols-3 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-summary" data-period={period}>
             <PeriodStat label="Clicks" labelOne="Click" value={totalClicks} measure="clicks" testId="link-clicks-total-clicks" />
             <PeriodStat label="Sign ups" labelOne="Sign up" value={totalSignups} measure="signups" testId="link-clicks-total-signups" />
             <PeriodStat label="Orders with your code" labelOne="Order with your code" value={totalOrders} measure="orders" testId="link-clicks-total-orders" />

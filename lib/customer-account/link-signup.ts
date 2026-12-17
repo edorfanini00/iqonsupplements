@@ -9,7 +9,7 @@
  * logging in and is never reported. Health applies the remaining rules (active affiliate, not the affiliate's own
  * email, after the tracking start, once per account).
  */
-import { AFFILIATE_CODE_COOKIE } from "../affiliate-links";
+import { AFFILIATE_CODE_COOKIE, normalizeAffiliateCode } from "../affiliate-links";
 import { readCookie } from "../affiliate-link-clicks";
 import { TRANSACTION_TTL_SECONDS } from "./oauth";
 
@@ -17,8 +17,11 @@ import { TRANSACTION_TTL_SECONDS } from "./oauth";
 export const LINK_SIGNUP_CUSTOMER = `query IQONLinkSignupCustomer { customer { id creationDate emailAddress { emailAddress } } }`;
 
 export const LINK_SIGNUP_MAX_ACCOUNT_AGE_MS = TRANSACTION_TTL_SECONDS * 1000;
-/** Same shape as Health's confirmed Daily codes; anything else is not a code and is not sent. */
-const CODE_RE = /^[A-Z0-9]{2,40}$/;
+/**
+ * Longest the sign-in callback waits for the one extra customer read (the Health report has its own 1.5 s budget): a
+ * slow Customer Account API loses a count, never holds the sign-in. Shopify answers this read in well under a second.
+ */
+export const LINK_SIGNUP_READ_BUDGET_MS = 1500;
 
 export type LinkSignupCustomer = { id?: unknown; creationDate?: unknown; emailAddress?: { emailAddress?: unknown } | null } | null | undefined;
 
@@ -26,8 +29,12 @@ export type LinkSignupCustomer = { id?: unknown; creationDate?: unknown; emailAd
 export function linkSignupCode(cookieHeader: string | null): string | null {
   const raw = readCookie(cookieHeader, AFFILIATE_CODE_COOKIE);
   if (!raw) return null;
-  const code = decodeURIComponent(raw).trim().toUpperCase();
-  return CODE_RE.test(code) ? code : null;
+  // The same rule as the landing (normalizeAffiliateCode); a malformed percent escape is not a code either.
+  try {
+    return normalizeAffiliateCode(decodeURIComponent(raw));
+  } catch {
+    return null;
+  }
 }
 
 /**

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { test } from "node:test";
 import { CUSTOMER_A, CUSTOMER_NEW, env, handlers, Jar, request, SESSION_COOKIE, setup } from "./harness";
-import { LINK_SIGNUP_CUSTOMER, LINK_SIGNUP_MAX_ACCOUNT_AGE_MS, linkSignupCode, newAccountFromSignIn } from "@/lib/customer-account/link-signup";
+import { LINK_SIGNUP_CUSTOMER, LINK_SIGNUP_MAX_ACCOUNT_AGE_MS, LINK_SIGNUP_READ_BUDGET_MS, linkSignupCode, newAccountFromSignIn } from "@/lib/customer-account/link-signup";
 
 const HEALTH = "https://health.test";
 const SECRET = "synthetic-relay-credential-at-least-32-chars";
@@ -19,6 +19,7 @@ test("pure rules: the link cookie yields an upper-case code or nothing; a custom
   assert.equal(linkSignupCode("iqon_affiliate_code=%20Gracie10%20"), "GRACIE10");
   assert.equal(linkSignupCode("iqon_affiliate_code=not%20a%20code"), null);
   assert.equal(linkSignupCode("iqon_affiliate_code=X"), null);
+  assert.equal(linkSignupCode("iqon_affiliate_code=%E0%A4%A"), null, "a malformed percent escape is not a code and does not throw");
   assert.equal(LINK_SIGNUP_MAX_ACCOUNT_AGE_MS, 600_000);
   assert.match(LINK_SIGNUP_CUSTOMER, /^query IQONLinkSignupCustomer \{ customer \{ id creationDate emailAddress \{ emailAddress \} \} \}$/);
   const now = Date.UTC(2026, 11, 17, 18, 0, 0);
@@ -142,4 +143,30 @@ test("Health down, Health refusing, the customer read failing or the relay uncon
   const done2 = jar2.take(await handlers.callbackRoute(request(callback2.pathname + callback2.search, jar2), t2.deps));
   assert.equal(location(done2), "/account");
   assert.ok(jar2.cookies.has(SESSION_COOKIE));
+});
+
+test("a customer read slower than its budget is abandoned: the sign-in completes within the budget and nothing is reported", async () => {
+  assert.equal(LINK_SIGNUP_READ_BUDGET_MS, 1500);
+  const t = setup();
+  makeRecent(t, CUSTOMER_NEW);
+  let aborted = false;
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).startsWith(HEALTH)) throw new Error("must not be called");
+    if (init?.body && String(init.body).includes("IQONLinkSignupCustomer")) {
+      // Shopify never answers; only the handler's own abort ends the wait.
+      return new Promise<Response>((_, reject) => init.signal?.addEventListener("abort", () => { aborted = true; reject(init.signal?.reason); }));
+    }
+    return t.fetcher(input, init);
+  }) as typeof fetch;
+  const jar = new Jar();
+  jar.cookies.set("iqon_affiliate_code", "GRACIE10");
+  const login = jar.take(await handlers.loginRoute(request("/account/login", jar), { ...t.deps, env: relayEnv, fetcher }));
+  const callback = new URL(t.provider.authorize(location(login), CUSTOMER_NEW));
+  const started = Date.now();
+  const done = jar.take(await handlers.callbackRoute(request(callback.pathname + callback.search, jar), { ...t.deps, env: relayEnv, fetcher }));
+  const waited = Date.now() - started;
+  assert.equal(location(done), "/account");
+  assert.ok(jar.cookies.has(SESSION_COOKIE));
+  assert.ok(aborted, "the read was abandoned");
+  assert.ok(waited >= LINK_SIGNUP_READ_BUDGET_MS - 50 && waited < LINK_SIGNUP_READ_BUDGET_MS + 2000, `waited ${waited}ms`);
 });

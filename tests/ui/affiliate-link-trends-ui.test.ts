@@ -131,11 +131,18 @@ it("pure helpers: exact counts with the right unit, a conversion only from 20 cl
   // With sign ups (T42) the count sits between clicks and orders, singular at one, and never changes the drawing.
   expect(readoutText({ ...point("2026-12-19", 50, 2), signups: 1 }, true)).toBe("Sat, Dec 19: 50 clicks, 1 sign up, 2 orders with code, conversion 4.0%");
   expect(readoutText({ ...point("2026-12-19", 50, 2), signups: 0 }, false)).toBe("Sat, Dec 19: 50 clicks, 0 sign ups");
+  // Health could not read the sign up table (signupsAvailable false): the text leaves sign ups out, never a made-up 0.
+  expect(readoutText({ ...point("2026-12-19", 50, 2), signups: 0 }, true, false)).toBe("Sat, Dec 19: 50 clicks, 2 orders with code, conversion 4.0%");
+  expect(summaryText(withSignups, "30 days", true, false)).toBe("Last 30 days: 80 clicks, 4 orders with code, conversion 5.0%.");
   expect(summaryText(withSignups, "30 days", true)).toBe(`Last 30 days: 80 clicks, ${1 + 2 * (trend.combined.length - 1)} sign ups, 4 orders with code, conversion 5.0%.`);
 });
 
 it("payload shape checks: a well formed trend / mom passes, a malformed one reads as unavailable (null), an absent field stays undefined (older Health)", () => {
   expect(asTrendSeries(trend)).toEqual(trend);
+  // The sign up flag (T42) is kept when Health sends it and must be a boolean; an older Health without it is still accepted.
+  expect(asTrendSeries({ ...trend, signupsAvailable: false })).toEqual({ ...trend, signupsAvailable: false });
+  expect(asTrendSeries({ ...trend, signupsAvailable: true })?.signupsAvailable).toBe(true);
+  expect(asTrendSeries({ ...trend, signupsAvailable: "no" })).toBeNull();
   expect(asTrendSeries(undefined)).toBeUndefined();
   expect(asTrendSeries(null)).toBeNull();
   expect(asTrendSeries({ ...trend, health: [{ day: "nope", clicks: 1, orders: 0, conversion: null }] })).toBeNull();
