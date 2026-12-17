@@ -6,7 +6,8 @@
  * same anatomy: label by what it sells (LINK_LABELS: "Peptides" for the
  * iqonhealth.com link, "Supplements & Skincare" for the iqondaily.com link),
  * the domain as muted text, the link in a truncating field with Copy, then
- * that link's clicks and orders for the period and one conversion line.
+ * that link's clicks, sign ups (T42) and orders for the period, then one
+ * conversion line and one sign up rate line.
  * IQON Health keeps the single counter store; this card reads it through the
  * relayed GET /api/affiliates/link-clicks. A measure that cannot be read says
  * "Not available" (never a made-up 0, never a dash). Three text sizes:
@@ -28,13 +29,16 @@ import {
   isWindowCounts,
   LINK_LABELS,
   LINK_TRACKING_START_LABEL,
+  signupRateLabel,
+  signupRatePercent,
   sumCounts,
   type LinkPeriod,
   type WindowCounts,
 } from "@/lib/affiliate-link-clicks";
 import { asMomSeries, asTrendSeries, type MomSeries, type TrendSeries } from "@/lib/affiliate-link-trends";
 
-type LinkEntry = { code: string; url: string; clicks: WindowCounts | null; orders: WindowCounts | null };
+/** One link's counters; `signups` (T42) is undefined on an older Health payload and null when it could not be read. */
+type LinkEntry = { code: string; url: string; clicks: WindowCounts | null; orders: WindowCounts | null; signups?: WindowCounts | null };
 type Payload = {
   timeZone: string;
   today: string;
@@ -49,7 +53,13 @@ const asEntry = (v: unknown): LinkEntry | null => {
   if (!v || typeof v !== "object") return null;
   const e = v as Record<string, unknown>;
   if (typeof e.code !== "string" || typeof e.url !== "string") return null;
-  return { code: e.code, url: e.url, clicks: isWindowCounts(e.clicks) ? e.clicks : null, orders: isWindowCounts(e.orders) ? e.orders : null };
+  return {
+    code: e.code,
+    url: e.url,
+    clicks: isWindowCounts(e.clicks) ? e.clicks : null,
+    orders: isWindowCounts(e.orders) ? e.orders : null,
+    signups: !("signups" in e) ? undefined : isWindowCounts(e.signups) ? e.signups : null,
+  };
 };
 
 /** "iqonhealth.com/r/CODE": the code stays visible on a phone; Copy takes the full URL. */
@@ -79,8 +89,10 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
   }
   const clicks = entry.clicks ? entry.clicks[period] : null;
   const orders = entry.orders ? entry.orders[period] : null;
+  const signups = entry.signups?.[period] ?? null;
   // The same read-out every link view shows (IQON Health rule): a percentage only from 20 clicks and never above 100%.
   const conversion = clicks === null || orders === null ? null : conversionPercent(clicks, orders);
+  const signupRate = clicks === null || signups === null ? null : signupRatePercent(clicks, signups);
   return (
     <div data-testid={testId} className="flex min-w-0 flex-col rounded-lg border border-[#20282c]/10 bg-white/70 p-5 lg:p-6">
       <h3 className="text-sm font-medium leading-5 text-[#20282c]">{label}</h3>
@@ -115,8 +127,9 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
         </div>
       ) : null}
       <div className="mt-6 border-t border-[#20282c]/10 pt-5" data-testid={`${testId}-stats`} data-period={period}>
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid grid-cols-3 gap-4">
           <PeriodStat label="Clicks" labelOne="Click" value={clicks} measure="clicks" />
+          <PeriodStat label="Sign ups" labelOne="Sign up" value={signups} measure="signups" />
           <PeriodStat label="Orders with your code" labelOne="Order with your code" value={orders} measure="orders" />
         </div>
         <p className="mt-4 text-xs leading-4 text-[#64717a]" data-measure="conversion">
@@ -125,6 +138,13 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
             : conversion === null
               ? `${conversionLabel(clicks, orders)} for a conversion rate.`
               : `Conversion ${conversion}`}
+        </p>
+        <p className="mt-1 text-xs leading-4 text-[#64717a]" data-measure="signup-rate">
+          {clicks === null || signups === null
+            ? "Sign up rate is not available right now."
+            : signupRate === null
+              ? `${signupRateLabel(clicks, signups)} for a sign up rate.`
+              : `Sign up rate ${signupRate}`}
         </p>
       </div>
     </div>
@@ -160,6 +180,7 @@ export function LinkClicksCard() {
   const shown = data && data !== "unavailable" ? [data.health, data.daily].filter((e): e is LinkEntry => !!e) : [];
   const totalClicks = sumCounts(shown.map((e) => e.clicks), period);
   const totalOrders = sumCounts(shown.map((e) => e.orders), period);
+  const totalSignups = sumCounts(shown.map((e) => e.signups ?? null), period);
   const both = data !== null && data !== "unavailable" && !!data.daily;
 
   return (
@@ -183,8 +204,9 @@ export function LinkClicksCard() {
         </p>
       ) : (
         <>
-          <div className="mt-6 grid grid-cols-2 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-summary" data-period={period}>
+          <div className="mt-6 grid grid-cols-3 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-summary" data-period={period}>
             <PeriodStat label="Clicks" labelOne="Click" value={totalClicks} measure="clicks" testId="link-clicks-total-clicks" />
+            <PeriodStat label="Sign ups" labelOne="Sign up" value={totalSignups} measure="signups" testId="link-clicks-total-signups" />
             <PeriodStat label="Orders with your code" labelOne="Order with your code" value={totalOrders} measure="orders" testId="link-clicks-total-orders" />
           </div>
           <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -197,7 +219,7 @@ export function LinkClicksCard() {
             </p>
           ) : null}
           <p className="mt-4 text-xs leading-4 text-[#64717a]" data-testid="link-clicks-note">
-            {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. Repeat clicks from the same browser within 30 minutes and link previews are not counted. Orders are orders placed with that link&apos;s code since then. Conversion shows from 20 clicks.
+            {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. Repeat clicks from the same browser within 30 minutes and link previews are not counted. Sign ups are new accounts created after arriving through that link, counted once each. Orders are orders placed with that link&apos;s code since then. Conversion and sign up rate show from 20 clicks.
           </p>
           {data.trend !== undefined ? (
             <div className="mt-8 border-t border-[#20282c]/10 pt-6" data-testid="link-clicks-trend">

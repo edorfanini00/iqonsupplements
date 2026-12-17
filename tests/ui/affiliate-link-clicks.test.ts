@@ -1,6 +1,6 @@
 // Share-link click counting on IQON Daily (docs/affiliate-links.md): which landings are reported to IQON Health,
 // the 30-minute repeat cookie, and the signed, fire-and-forget report itself. Synthetic codes; no network.
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import type { AffiliateCodeCheck } from "../../lib/affiliate-links";
@@ -23,11 +23,11 @@ vi.mock("../../lib/affiliates/rate-limit", () => ({
 const { captureAffiliateLink } = await import("../../lib/affiliate-links.server");
 const {
   conversionLabel, conversionPercent, countLabel, formatCount, isCountableClick, isRepeatClick, LINK_CLICK_SEEN_COOKIE,
-  LINK_TRACKING_START_DAY, LINK_TRACKING_START_LABEL, readCookie, sumCounts,
+  LINK_TRACKING_START_DAY, LINK_TRACKING_START_LABEL, readCookie, signupRateLabel, signupRatePercent, sumCounts,
 } = await import("../../lib/affiliate-link-clicks");
 const {
-  clickCountAllowed, reportLinkClick, reportLinkClickWithinBudget, signClickRelay,
-  LINK_CLICK_IP_LIMIT, LINK_CLICK_IP_WINDOW_MS, LINK_CLICK_LIMITER_BUDGET_MS, LINK_CLICK_RATE_KEY, LINK_CLICK_REPORT_TIMEOUT_MS, LINK_CLICK_WRITE_BUDGET_MS,
+  clickCountAllowed, reportLinkClick, reportLinkClickWithinBudget, reportLinkSignup, reportLinkSignupWithinBudget, signClickRelay, signupAccountKey, signupEmailHmac,
+  LINK_SIGNUP_REPORT_PATH, LINK_CLICK_IP_LIMIT, LINK_CLICK_IP_WINDOW_MS, LINK_CLICK_LIMITER_BUDGET_MS, LINK_CLICK_RATE_KEY, LINK_CLICK_REPORT_TIMEOUT_MS, LINK_CLICK_WRITE_BUDGET_MS,
 } = await import("../../lib/affiliate-link-clicks.server");
 
 const ORIGIN = "https://www.iqondaily.com";
@@ -138,6 +138,17 @@ describe("which landings count", () => {
     const a = { today: 1, d7: 2, d30: 3, all: 4 };
     expect(sumCounts([a, a], "all")).toBe(8);
     expect(sumCounts([a, null], "all")).toBeNull();
+  });
+  it("sign up rate (T42) follows the conversion rule exactly: from 20 clicks, never above 100%, 'Not available' for a missing measure", () => {
+    expect(signupRatePercent).toBe(conversionPercent);
+    expect(signupRatePercent(19, 5)).toBeNull();
+    expect(signupRatePercent(20, 5)).toBe("25.0%");
+    expect(signupRatePercent(20, 20)).toBe("100.0%");
+    expect(signupRatePercent(20, 21)).toBeNull();
+    expect(signupRateLabel(2, 64)).toBe("Not enough clicks yet");
+    expect(signupRateLabel(null, 3)).toBe("Not available");
+    expect(signupRateLabel(40, null)).toBe("Not available");
+    expect(signupRateLabel(40, 1)).toBe("2.5%");
   });
   it("pure helpers match IQON Health's rules", () => {
     expect(isCountableClick({ method: "GET", headers: new Headers(BROWSER) })).toBe(true);
@@ -312,6 +323,87 @@ describe("the signed report to IQON Health", () => {
     expect(await reportLinkClick("GRACIE10", "r", { env: { NODE_ENV: "production" }, fetch: fetcher })).toBe(false);
     expect(await reportLinkClick("GRACIE10", "r", { env: { ...env, SHARED_AFFILIATE_RELAY_SECRET: "short" }, fetch: fetcher })).toBe(false);
     expect(fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe("the signed sign up report to IQON Health (T42)", () => {
+  const env = {
+    NODE_ENV: "production",
+    SHARED_AFFILIATE_HEALTH_ORIGIN: "https://www.iqonhealth.com",
+    SHARED_AFFILIATE_PORTAL_ORIGIN: "https://www.iqondaily.com",
+    SHARED_AFFILIATE_RELAY_SECRET: "synthetic-relay-credential-at-least-32-chars",
+  };
+  const NOW = Date.UTC(2026, 11, 17, 18, 0, 0);
+  const GID = "gid://shopify/Customer/7003";
+  const EMAIL = "  New.Synthetic@Example.test ";
+  const answer = (status: number, body: string | null) => async () => new Response(body, { status });
+
+  it("POSTs {accountKey, code, emailHmac} only: a hash of the customer gid and an HMAC of the lowercased email, never the values", async () => {
+    let seen: { url: string; init: RequestInit } | null = null;
+    const ok = await reportLinkSignup("GRACIE10", GID, EMAIL, {
+      env,
+      now: () => NOW,
+      fetch: async (url, init) => {
+        seen = { url: String(url), init: init! };
+        return new Response(JSON.stringify({ ok: true, counted: true }), { status: 202 });
+      },
+    });
+    expect(ok).toBe(true);
+    const { url, init } = seen!;
+    expect(url).toBe(`https://www.iqonhealth.com${LINK_SIGNUP_REPORT_PATH}`);
+    expect(LINK_SIGNUP_REPORT_PATH).toBe("/api/integrations/body/link-signups");
+    expect(init.method).toBe("POST");
+    expect(init.redirect).toBe("error");
+    const accountKey = createHash("sha256").update(`daily:${GID}`).digest("hex");
+    const emailHmac = createHmac("sha256", env.SHARED_AFFILIATE_RELAY_SECRET).update("new.synthetic@example.test").digest("hex");
+    expect(init.body).toBe(JSON.stringify({ accountKey, code: "GRACIE10", emailHmac }));
+    expect(signupAccountKey(GID)).toBe(accountKey);
+    expect(signupEmailHmac(env.SHARED_AFFILIATE_RELAY_SECRET, EMAIL)).toBe(emailHmac);
+    expect(String(init.body)).not.toMatch(/7003|shopify|synthetic|@/i);
+    expect(String(init.body).length).toBeLessThanOrEqual(512);
+    const h = new Headers(init.headers);
+    expect(h.get("x-iqon-portal")).toBe("https://www.iqondaily.com");
+    expect(h.get("origin")).toBe("https://www.iqondaily.com");
+    expect(h.get("x-iqon-relay-secret")).toBe(env.SHARED_AFFILIATE_RELAY_SECRET);
+    expect(h.get("content-type")).toBe("application/json");
+    const ts = String(Math.floor(NOW / 1000));
+    expect(h.get("x-iqon-click-timestamp")).toBe(ts);
+    expect(h.get("x-iqon-click-signature")).toBe(signClickRelay(env.SHARED_AFFILIATE_RELAY_SECRET, ts, String(init.body)));
+    for (const name of ["cookie", "x-forwarded-for", "user-agent", "x-real-ip"]) expect(h.get(name), name).toBeNull();
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+  });
+  it("no email -> emailHmac null (Health then cannot refuse the affiliate's own account by email, only by its code owner rules)", async () => {
+    let body = "";
+    await reportLinkSignup("GRACIE10", GID, null, { env, now: () => NOW, fetch: async (_u, init) => { body = String(init!.body); return new Response(JSON.stringify({ ok: true, counted: true }), { status: 202 }); } });
+    expect(JSON.parse(body)).toEqual({ accountKey: signupAccountKey(GID), code: "GRACIE10", emailHmac: null });
+    await reportLinkSignup("GRACIE10", GID, "   ", { env, now: () => NOW, fetch: async (_u, init) => { body = String(init!.body); return new Response(JSON.stringify({ ok: true, counted: true }), { status: 202 }); } });
+    expect(JSON.parse(body).emailHmac).toBeNull();
+  });
+  it("counts only on 202 counted:true; 202 counted:false (duplicate, own account, unknown code), other statuses, errors and timeouts resolve false and never throw", async () => {
+    expect(await reportLinkSignup("GRACIE10", GID, null, { env, fetch: answer(202, JSON.stringify({ ok: true, counted: true })) })).toBe(true);
+    expect(await reportLinkSignup("GRACIE10", GID, null, { env, fetch: answer(202, JSON.stringify({ ok: true, counted: false })) })).toBe(false);
+    expect(await reportLinkSignup("GRACIE10", GID, null, { env, fetch: answer(202, "not json") })).toBe(false);
+    expect(await reportLinkSignup("GRACIE10", GID, null, { env, fetch: answer(400, JSON.stringify({ error: "Invalid sign up" })) })).toBe(false);
+    expect(await reportLinkSignup("GRACIE10", GID, null, { env, fetch: answer(503, null) })).toBe(false);
+    expect(await reportLinkSignup("GRACIE10", GID, null, { env, fetch: async () => { throw new Error("ECONNREFUSED"); } })).toBe(false);
+    expect(
+      await reportLinkSignup("GRACIE10", GID, null, {
+        env,
+        fetch: (_u, init) => new Promise((_, reject) => init!.signal!.addEventListener("abort", () => reject(new Error("timeout")))),
+      }),
+    ).toBe(false);
+  }, 10000);
+  it("does nothing when the relay is not configured, and the budgeted variant answers false when Health is slow while the POST keeps running", async () => {
+    const fetcher = vi.fn();
+    expect(await reportLinkSignup("GRACIE10", GID, EMAIL, { env: { NODE_ENV: "production" }, fetch: fetcher })).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+    let release!: () => void;
+    const slow = vi.fn(() => new Promise<Response>((resolve) => { release = () => resolve(new Response(JSON.stringify({ ok: true, counted: true }), { status: 202 })); }));
+    const accepted = await reportLinkSignupWithinBudget("GRACIE10", GID, EMAIL, { env, fetch: slow as never, budgetMs: 20 });
+    expect(accepted).toBe(false);
+    expect(slow).toHaveBeenCalledTimes(1);
+    release();
+    expect(await reportLinkSignupWithinBudget("GRACIE10", GID, EMAIL, { env, fetch: answer(202, JSON.stringify({ ok: true, counted: true })) })).toBe(true);
   });
 });
 

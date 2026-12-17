@@ -68,7 +68,7 @@ export function MomTiles({
   const readings = link === "health" ? mom.health : link === "daily" ? (mom.daily ?? mom.combined) : mom.combined;
   return (
     <div data-testid={testId} data-link={link}>
-      <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3 lg:grid-cols-6">
         {readings.map((r) => (
           <MomTile key={r.measure} reading={r} testId={`${testId}-${r.measure}`} />
         ))}

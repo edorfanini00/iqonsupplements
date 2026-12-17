@@ -51,6 +51,7 @@ const started = { kind: "tracking-started", text: "Tracking started Dec 17, 2026
 const reading = (measure: MomReading["measure"], label: string, value: string | null, sortValue: number | null, change: MomReading["change"]): MomReading => ({ measure, label, value, sortValue, change });
 const startedReadings = (clicks: number, orders: number, sales: string, commission: string): MomReading[] => [
   reading("clicks", "Clicks", formatCount(clicks), clicks, started),
+  reading("signups", "Sign ups", formatCount(Math.floor(clicks / 10)), Math.floor(clicks / 10), started),
   reading("orders", "Orders with code", formatCount(orders), orders, started),
   reading("conversion", "Conversion", conversionText(clicks, orders) ?? "Not enough clicks yet", conversionRate(clicks, orders), started),
   reading("sales", "Sales", sales, Number(sales.replace(/[^0-9.]/g, "")), started),
@@ -58,6 +59,7 @@ const startedReadings = (clicks: number, orders: number, sales: string, commissi
 ];
 const comparableReadings: MomReading[] = [
   reading("clicks", "Clicks", "64", 64, { kind: "change", percent: 28, previousText: "50" }),
+  reading("signups", "Sign ups", "9", 9, { kind: "change", percent: -10, previousText: "10" }),
   reading("orders", "Orders with code", "5", 5, { kind: "change", percent: 150, previousText: "2" }),
   reading("conversion", "Conversion", "7.8%", 0.078, { kind: "change", percent: 95, previousText: "4.0%", points: 3.8 }),
   reading("sales", "Sales", "$480.00", 480, { kind: "change", percent: -12.5, previousText: "$548.57" }),
@@ -91,8 +93,12 @@ it("pure helpers: exact counts with the right unit, a conversion only from 20 cl
   expect(conversionRate(25, 25)).toBe(100);
   expect(conversionText(22, 2)).toBe("9.1%");
   expect(conversionText(2, 64)).toBeNull();
-  expect(rangeSummary(trend.combined)).toEqual({ clicks: 80, orders: 4, conversion: "5.0%" });
-  expect(rangeSummary([])).toEqual({ clicks: 0, orders: 0, conversion: null });
+  expect(rangeSummary(trend.combined)).toEqual({ clicks: 80, orders: 4, conversion: "5.0%", signups: null });
+  expect(rangeSummary([])).toEqual({ clicks: 0, orders: 0, conversion: null, signups: 0 });
+  // Sign ups (T42) are summed only when every point carries them; one point without turns the total off.
+  const withSignups = trend.combined.map((p, i) => ({ ...p, signups: i === 0 ? 1 : 2 }));
+  expect(rangeSummary(withSignups).signups).toBe(1 + 2 * (trend.combined.length - 1));
+  expect(rangeSummary([withSignups[0], trend.combined[1]]).signups).toBeNull();
   expect([changeText(12.5), changeText(-3), changeText(0)]).toEqual(["Up 12.5%", "Down 3.0%", "No change"]);
   expect(changeText(1)).not.toMatch(/[+–—]/);
   // The conversion changes in percentage points (T41): 2.7% to 2.1% reads "Down 0.6 pts", never "Down 22.2%".
@@ -122,10 +128,21 @@ it("pure helpers: exact counts with the right unit, a conversion only from 20 cl
   expect(readoutText(point("2026-12-19", 50, 2), false)).toBe("Sat, Dec 19: 50 clicks");
   expect(summaryText(trend.combined, "30 days", true)).toBe("Last 30 days: 80 clicks, 4 orders with code, conversion 5.0%.");
   expect(summaryText(trend.health, "7 days", false)).toBe("Last 7 days: 64 clicks.");
+  // With sign ups (T42) the count sits between clicks and orders, singular at one, and never changes the drawing.
+  expect(readoutText({ ...point("2026-12-19", 50, 2), signups: 1 }, true)).toBe("Sat, Dec 19: 50 clicks, 1 sign up, 2 orders with code, conversion 4.0%");
+  expect(readoutText({ ...point("2026-12-19", 50, 2), signups: 0 }, false)).toBe("Sat, Dec 19: 50 clicks, 0 sign ups");
+  // Health could not read the sign up table (signupsAvailable false): the text leaves sign ups out, never a made-up 0.
+  expect(readoutText({ ...point("2026-12-19", 50, 2), signups: 0 }, true, false)).toBe("Sat, Dec 19: 50 clicks, 2 orders with code, conversion 4.0%");
+  expect(summaryText(withSignups, "30 days", true, false)).toBe("Last 30 days: 80 clicks, 4 orders with code, conversion 5.0%.");
+  expect(summaryText(withSignups, "30 days", true)).toBe(`Last 30 days: 80 clicks, ${1 + 2 * (trend.combined.length - 1)} sign ups, 4 orders with code, conversion 5.0%.`);
 });
 
 it("payload shape checks: a well formed trend / mom passes, a malformed one reads as unavailable (null), an absent field stays undefined (older Health)", () => {
   expect(asTrendSeries(trend)).toEqual(trend);
+  // The sign up flag (T42) is kept when Health sends it and must be a boolean; an older Health without it is still accepted.
+  expect(asTrendSeries({ ...trend, signupsAvailable: false })).toEqual({ ...trend, signupsAvailable: false });
+  expect(asTrendSeries({ ...trend, signupsAvailable: true })?.signupsAvailable).toBe(true);
+  expect(asTrendSeries({ ...trend, signupsAvailable: "no" })).toBeNull();
   expect(asTrendSeries(undefined)).toBeUndefined();
   expect(asTrendSeries(null)).toBeNull();
   expect(asTrendSeries({ ...trend, health: [{ day: "nope", clicks: 1, orders: 0, conversion: null }] })).toBeNull();
@@ -240,11 +257,12 @@ it("chart: headline total and change, a smooth curve per run of days with a valu
   expect(chart.querySelector("[data-unavailable]")?.textContent).toBe("The trend is not available right now.");
 });
 
-it("tiles: five measures with the preformatted value, 'Tracking started' on every tile before a full prior period, arrows and neutral words once comparable", () => {
+it("tiles: six measures (sign ups, T42, second) with the preformatted value, 'Tracking started' on every tile before a full prior period, arrows and neutral words once comparable", () => {
   const { rerender } = render(React.createElement(MomTiles, { mom, link: "combined", testId: "m" }));
   const tiles = screen.getByTestId("m");
-  expect([...tiles.querySelectorAll("[data-measure]")].map((t) => t.getAttribute("data-measure"))).toEqual(["clicks", "orders", "conversion", "sales", "commission"]);
+  expect([...tiles.querySelectorAll("[data-measure]")].map((t) => t.getAttribute("data-measure"))).toEqual(["clicks", "signups", "orders", "conversion", "sales", "commission"]);
   expect(screen.getByTestId("m-clicks").textContent).toBe("Clicks80Tracking started Dec 17, 2026");
+  expect(screen.getByTestId("m-signups").textContent).toBe("Sign ups8Tracking started Dec 17, 2026");
   expect(screen.getByTestId("m-orders").textContent).toBe("Orders with code4Tracking started Dec 17, 2026");
   expect(screen.getByTestId("m-conversion").textContent).toBe("Conversion5.0%Tracking started Dec 17, 2026");
   expect(screen.getByTestId("m-sales").textContent).toBe("Sales$320.00Tracking started Dec 17, 2026");
@@ -345,11 +363,11 @@ it("admin view: combined chart and tiles in the totals, the 'Month over month' t
   expect(screen.getByTestId("admin-click-trend").getAttribute("data-link")).toBe("health");
   expect(screen.getByTestId("admin-mom-tiles").getAttribute("data-link")).toBe("health");
   // By period view is unchanged.
-  expect([...screen.getAllByRole("columnheader")].map((th) => th.textContent)).toEqual(["Affiliate", "Code", "Peptides clicks", "Supplements & Skincare clicks", "Total clicks", "Orders", "Conversion"]);
+  expect([...screen.getAllByRole("columnheader")].map((th) => th.textContent)).toEqual(["Affiliate", "Code", "Peptides clicks", "Supplements & Skincare clicks", "Total clicks", "Orders", "Conversion", "Sign ups", "Sign up rate"]);
   expect(rowNames()).toEqual(["Maya Rivera", "Gracie Test", "Zed Zero"]);
-  // Month over month view: five sortable columns, default clicks change descending, nothing-to-compare rows last.
+  // Month over month view: six sortable columns (sign ups second, T42), default clicks change descending, nothing-to-compare rows last.
   fireEvent.click(screen.getByRole("button", { name: "Month over month" }));
-  expect([...screen.getAllByRole("columnheader")].map((th) => th.textContent)).toEqual(["Affiliate", "Code", "Clicks", "Orders with code", "Conversion", "Sales", "Commission earned"]);
+  expect([...screen.getAllByRole("columnheader")].map((th) => th.textContent)).toEqual(["Affiliate", "Code", "Clicks", "Sign ups", "Orders with code", "Conversion", "Sales", "Commission earned"]);
   expect(screen.getByRole("columnheader", { name: "Clicks" }).getAttribute("aria-sort")).toBe("descending");
   expect(rowNames()).toEqual(["Maya Rivera", "Gracie Test", "Zed Zero"]);
   const gracie = screen.getByTestId("admin-link-clicks-rows").querySelector("tr[data-affiliate='aff-1']") as HTMLElement;

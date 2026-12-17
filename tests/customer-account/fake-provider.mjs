@@ -167,7 +167,7 @@ export function createFakeProvider({origin, file} = {}) {
       const own = (list, id) => list.find(item => item.id === id);
       const addressInput = input => ({...input, province: input.zoneCode, country: input.territoryCode === "US" ? "United States" : input.territoryCode});
       switch (name) {
-        case "IQONSessionCustomer": case "IQONAccountOverview": case "IQONAccountProfile": case "IQONAccountOrders": case "IQONAccountAddresses": case "IQONAccountSubscriptions": case "IQONSubscriptionExtrasList":
+        case "IQONSessionCustomer": case "IQONLinkSignupCustomer": case "IQONAccountOverview": case "IQONAccountProfile": case "IQONAccountOrders": case "IQONAccountAddresses": case "IQONAccountSubscriptions": case "IQONSubscriptionExtrasList":
           return json({data: {customer: customer()}});
         case "IQONAccountOrder": {
           const o = own(c.orders, v.id);

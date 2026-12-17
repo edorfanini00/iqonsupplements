@@ -31,6 +31,7 @@ import {
   ordersText,
   percentChange,
   rangeSummary,
+  signupsText,
   TREND_RANGES,
   trackingStartedText,
   type TrendPoint,
@@ -217,19 +218,23 @@ const plural = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 /** "Fri, Dec 18: 24 clicks, 2 orders with code, conversion 8.3%" (or "conversion: Not enough clicks yet"). Counts exact. */
-export function readoutText(p: TrendPoint, ordersAvailable: boolean): string {
+export function readoutText(p: TrendPoint, ordersAvailable: boolean, signupsAvailable = true): string {
   const day = formatDay(p.day, { weekday: "short", month: "short", day: "numeric" });
-  if (!ordersAvailable) return `${day}: ${clicksText(p.clicks)}`;
+  // Sign ups (T42) ride along as a count when the payload carries them; the drawing is unchanged.
+  // When the sign up table did not answer the count is left out: never a fake 0 (the cards say "Not available").
+  const signups = p.signups === undefined || !signupsAvailable ? "" : `, ${signupsText(p.signups)}`;
+  if (!ordersAvailable) return `${day}: ${clicksText(p.clicks)}${signups}`;
   const conversion = p.conversion === null ? `conversion: ${CONVERSION_NOT_ENOUGH}` : `conversion ${pct(p.conversion)}`;
-  return `${day}: ${clicksText(p.clicks)}, ${ordersText(p.orders)}, ${conversion}`;
+  return `${day}: ${clicksText(p.clicks)}${signups}, ${ordersText(p.orders)}, ${conversion}`;
 }
 
-/** "Last 30 days: 143 clicks, 9 orders with code, conversion 6.3%" for the whole range shown. */
-export function summaryText(series: readonly TrendPoint[], rangeLabel: string, ordersAvailable: boolean): string {
+/** "Last 30 days: 143 clicks, 4 sign ups, 9 orders with code, conversion 6.3%." for the whole range shown. */
+export function summaryText(series: readonly TrendPoint[], rangeLabel: string, ordersAvailable: boolean, signupsAvailable = true): string {
   const totals = rangeSummary(series);
-  if (!ordersAvailable) return `Last ${rangeLabel}: ${clicksText(totals.clicks)}.`;
+  const signups = totals.signups === null || !signupsAvailable ? "" : `, ${signupsText(totals.signups)}`;
+  if (!ordersAvailable) return `Last ${rangeLabel}: ${clicksText(totals.clicks)}${signups}.`;
   const conversion = totals.conversion === null ? `conversion: ${CONVERSION_NOT_ENOUGH}` : `conversion ${totals.conversion}`;
-  return `Last ${rangeLabel}: ${clicksText(totals.clicks)}, ${ordersText(totals.orders)}, ${conversion}.`;
+  return `Last ${rangeLabel}: ${clicksText(totals.clicks)}${signups}, ${ordersText(totals.orders)}, ${conversion}.`;
 }
 
 /**
@@ -277,6 +282,8 @@ export function ClickTrendChart({
   const link = !hasDaily ? "health" : (controlledLink ?? ownLink);
   const setLink = onLinkChange ?? setOwnLink;
   const showLine = !!trend?.ordersAvailable;
+  // Sign ups (T42): an older payload has no flag and no sign ups; an explicit false means the table did not answer.
+  const showSignups = trend?.signupsAvailable !== false;
   const metric: TrendMetric = showLine ? chosenMetric : "clicks";
   const id = useId().replace(/:/g, "");
   const containerRef = useRef<HTMLDivElement>(null);
@@ -357,7 +364,7 @@ export function ClickTrendChart({
   const totalClicks = totals.clicks;
   const shortRange = trend && n < range;
   const label = TREND_RANGES.find((r) => r.days === range)?.label ?? `${range} days`;
-  const summary = summaryText(series, label, showLine);
+  const summary = summaryText(series, label, showLine, showSignups);
   const empty = n === 0 || totalClicks === 0;
   const drawn = runs.length > 0 || dots.length > 0;
   const emptyText = empty ? "First clicks will show here" : !drawn ? `Conversion shows from ${CONVERSION_MIN_CLICKS} clicks in a day` : null;
@@ -548,7 +555,7 @@ export function ClickTrendChart({
                 className="pointer-events-none absolute top-0 z-10 w-max max-w-[220px] -translate-x-1/2 rounded-lg border border-[#20282c]/10 bg-white px-3 py-2 text-xs leading-5 shadow-lg shadow-black/10"
                 style={{ left: cardLeft }}
               >
-                <span className="sr-only">{readoutText(active, showLine)}</span>
+                <span className="sr-only">{readoutText(active, showLine, showSignups)}</span>
                 <div aria-hidden="true">
                   <p className="font-medium text-[#20282c]">{formatDay(active.day, { weekday: "short", month: "short", day: "numeric" })}</p>
                   <p className="tabular-nums text-[#20282c]">{clicksText(active.clicks)}</p>
