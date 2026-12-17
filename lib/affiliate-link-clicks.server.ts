@@ -2,12 +2,20 @@
  * Server-only: report one counted IQON Daily share-link click to IQON Health, the single store for click counts.
  * Uses the existing server-to-server relay identity (x-iqon-portal + Origin + shared secret, the same credential the
  * affiliate relay uses) plus an HMAC-SHA256 of the timestamped body with that secret, so Health accepts it only from
- * this storefront and only fresh. Fire-and-forget: scheduled after the redirect is sent, 3 second timeout, every
+ * this storefront and only fresh. The landing waits at most LINK_CLICK_WRITE_BUDGET_MS for Health's answer (the same
+ * budget Health's own /r route gives its database write) so the 30-minute repeat cookie is set only for a click Health
+ * accepted; a slower report keeps running after the response (next/server after) and is never awaited further. Every
  * error swallowed. The body is {code, source}: no IP, user agent or visitor id.
+ *
+ * Flood guard (T36): one IP may count at most LINK_CLICK_IP_LIMIT clicks per LINK_CLICK_IP_WINDOW_MS through the
+ * shared affiliates limiter (lib/affiliates/rate-limit.ts, Postgres-backed so it holds across instances). Over the cap
+ * the shopper still lands normally with the code cookie; the click is just not reported, so a flood on this storefront
+ * cannot become a flood of signed POSTs to Health. A limiter error or a limiter slower than its budget fails open.
  */
 import { createHmac } from "node:crypto";
 import { after } from "next/server";
 import { sharedRelayConfig } from "./affiliates/shared-relay";
+import type { RateLimitResult } from "./affiliates/rate-limit";
 import type { LinkClickSource } from "./affiliate-link-clicks";
 
 type Env = Record<string, string | undefined>;
@@ -17,12 +25,49 @@ export const LINK_CLICK_REPORT_PATH = "/api/integrations/body/link-clicks";
 export const CLICK_RELAY_TIMESTAMP_HEADER = "x-iqon-click-timestamp";
 export const CLICK_RELAY_SIGNATURE_HEADER = "x-iqon-click-signature";
 export const LINK_CLICK_REPORT_TIMEOUT_MS = 3000;
+/** Longest the landing waits for Health's answer before redirecting without the repeat cookie (mirrors Health's /r). */
+export const LINK_CLICK_WRITE_BUDGET_MS = 1500;
+
+/** Counted clicks allowed per IP per window; a person clicking share links never comes near it (same cap as Health). */
+export const LINK_CLICK_IP_LIMIT = 60;
+export const LINK_CLICK_IP_WINDOW_MS = 10 * 60 * 1000;
+export const LINK_CLICK_RATE_KEY = "share-link-click";
+/** Longest the landing waits for the limiter's answer before counting anyway. */
+export const LINK_CLICK_LIMITER_BUDGET_MS = 250;
+
+export type ClickLimiter = (request: Request, routeKey: string, limit: number, windowMs: number) => Promise<RateLimitResult>;
+
+/** Resolves `fallback` when `promise` has not settled within `ms`; the promise itself keeps running. */
+function withinBudget<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  return Promise.race([promise, new Promise<T>((resolve) => { timer = setTimeout(() => resolve(fallback), ms); })]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Whether this click may be counted: true under the cap, true when the limiter throws or is slower than its budget
+ * (fail open), false only when the limiter answered "over the limit" in time. Never throws.
+ */
+export async function clickCountAllowed(request: Request, limiter?: ClickLimiter): Promise<boolean> {
+  try {
+    // Loaded on first use: the shared limiter pulls in the Prisma client, which the proxy bundle (every ?code= landing
+    // and every /api/affiliates relay call) should not instantiate at module load. An import failure fails open too.
+    const enforce = limiter ?? (await import("./affiliates/rate-limit")).enforceRateLimit;
+    const result = await withinBudget(enforce(request, LINK_CLICK_RATE_KEY, LINK_CLICK_IP_LIMIT, LINK_CLICK_IP_WINDOW_MS), LINK_CLICK_LIMITER_BUDGET_MS, null);
+    return result === null ? true : result.allowed;
+  } catch {
+    return true;
+  }
+}
 
 export function signClickRelay(secret: string, timestamp: string, body: string): string {
   return createHmac("sha256", secret).update(`${timestamp}\n${body}`).digest("hex");
 }
 
-/** POST the click to Health. Resolves true when Health accepted it; never throws, never waits longer than 3 s. */
+/**
+ * POST the click to Health. Resolves true only when Health answered 202 with counted:true (its own write succeeded);
+ * a 202 with counted:false (Health's write failed, or the code is not a confirmed affiliate code) is not a stored
+ * click and must not earn the repeat cookie. Never throws, never waits longer than 3 s.
+ */
 export async function reportLinkClick(
   code: string,
   source: LinkClickSource,
@@ -53,22 +98,41 @@ export async function reportLinkClick(
       redirect: "error",
       signal: AbortSignal.timeout(LINK_CLICK_REPORT_TIMEOUT_MS),
     });
-    await response.body?.cancel().catch(() => {});
-    return response.status === 202;
+    if (response.status !== 202) {
+      await response.body?.cancel().catch(() => {});
+      return false;
+    }
+    const answer = (await response.json().catch(() => null)) as { counted?: unknown } | null;
+    return answer?.counted === true;
   } catch {
     return false;
   }
 }
 
-export type ClickReporter = (code: string, source: LinkClickSource) => void;
+/** Resolves whether Health accepted the click within the budget; anything else (void, true) counts as accepted. */
+export type ClickReporter = (code: string, source: LinkClickSource) => unknown;
 
-/** Default reporter: runs after the response is sent (next/server after), so it can never delay the redirect. */
-export const reportLinkClickAfterResponse: ClickReporter = (code, source) => {
-  const task = () => reportLinkClick(code, source).then(() => undefined);
-  try {
-    after(task);
-  } catch {
-    // Outside a request scope (scripts, unit tests): still fire-and-forget.
-    void task().catch(() => {});
+/**
+ * Default reporter: POSTs to Health and answers within LINK_CLICK_WRITE_BUDGET_MS. A report still in flight at the
+ * budget resolves false (no repeat cookie) and is handed to next/server `after` so the function stays alive until
+ * its own 3 s timeout; outside a request scope it simply finishes in the background.
+ */
+export async function reportLinkClickWithinBudget(
+  code: string,
+  source: LinkClickSource,
+  options: Parameters<typeof reportLinkClick>[2] & { budgetMs?: number } = {},
+): Promise<boolean> {
+  const pending = reportLinkClick(code, source, options);
+  let settled = false;
+  const markSettled = () => { settled = true; };
+  void pending.then(markSettled, markSettled);
+  const accepted = await withinBudget(pending, options.budgetMs ?? LINK_CLICK_WRITE_BUDGET_MS, false);
+  if (!settled) {
+    try {
+      after(() => pending.then(() => undefined));
+    } catch {
+      void pending.catch(() => {});
+    }
   }
-};
+  return accepted;
+}

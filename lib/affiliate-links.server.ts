@@ -6,7 +6,7 @@ import {
   type AffiliateCodeCheck, type AffiliateDiscountNode,
 } from "./affiliate-links";
 import { LINK_CLICK_SEEN_COOKIE, isCountableClick, isRepeatClick, linkClickSeenCookieOptions, readCookie, type LinkClickSource } from "./affiliate-link-clicks";
-import { reportLinkClickAfterResponse, type ClickReporter } from "./affiliate-link-clicks.server";
+import { clickCountAllowed, reportLinkClickWithinBudget, type ClickReporter } from "./affiliate-link-clicks.server";
 
 /**
  * Read-only lookup of the exact ownership signals Health writes when it provisions a creator's Daily code:
@@ -41,32 +41,42 @@ export async function lookupAffiliateCode(raw: unknown, admin: AdminReader = sho
  * an unknown, paused or non-affiliate code sets nothing and shows no error. Never indexed, never cached.
  *
  * Click counting: a person's GET navigation (no HEAD, prefetch, subresource or link-preview bot), once per browser
- * and code per 30 minutes, is reported to IQON Health after the response is sent. Codes Shopify says are paused,
- * unknown or not an affiliate's are never reported; when Shopify cannot be asked ("unavailable") the click is still
- * reported and Health counts it only for a confirmed code of an active affiliate.
+ * and code per 30 minutes and at most LINK_CLICK_IP_LIMIT per IP and window, is reported to IQON Health. Codes
+ * Shopify says are paused, unknown or not an affiliate's are never reported; when Shopify cannot be asked
+ * ("unavailable") the click is still reported and Health counts it only for a confirmed code of an active affiliate.
+ * The landing waits at most LINK_CLICK_WRITE_BUDGET_MS for Health; the 30-minute repeat cookie is set only when Health
+ * accepted the click in time, so a lost click never silences the browser. Over the per-IP cap, or when the report
+ * fails, the shopper lands exactly the same; only the count is affected. Never throws for counting reasons.
  */
 export async function captureAffiliateLink(
   request: Request,
   rawCode: unknown,
   rawTo: unknown,
   lookup: AffiliateLookup = lookupAffiliateCode,
-  options: { source?: LinkClickSource; report?: ClickReporter } = {},
+  options: { source?: LinkClickSource; report?: ClickReporter; allow?: (request: Request) => Promise<boolean> } = {},
 ): Promise<NextResponse> {
   const url = new URL(request.url);
   const response = NextResponse.redirect(new URL(safeReturnPath(rawTo), url.origin), 302);
   response.headers.set("Cache-Control", "private, no-store, max-age=0");
   response.headers.set("X-Robots-Tag", "noindex, nofollow");
+  // The per-IP cap is checked alongside the Shopify lookup (not after it), so it adds at most its own 250 ms budget
+  // when Shopify answers first. Any person's navigation carrying a well-formed, non-repeated code spends a slot
+  // (Shopify has not answered yet); a bot, a repeat or a malformed code never asks the limiter.
+  const candidate = normalizeAffiliateCode(rawCode);
+  const countable = !!candidate && isCountableClick(request) && !isRepeatClick(readCookie(request.headers.get("cookie"), LINK_CLICK_SEEN_COOKIE), candidate);
+  const allowed = countable ? Promise.resolve().then(() => (options.allow ?? clickCountAllowed)(request)).catch(() => true) : Promise.resolve(false);
   const result = await lookup(rawCode);
   const secure = url.protocol === "https:";
   if (result.valid) response.cookies.set(AFFILIATE_CODE_COOKIE, result.code, affiliateCookieOptions(secure));
-  const code = result.valid ? result.code : result.reason === "unavailable" ? normalizeAffiliateCode(rawCode) : null;
-  if (code && isCountableClick(request) && !isRepeatClick(readCookie(request.headers.get("cookie"), LINK_CLICK_SEEN_COOKIE), code)) {
-    response.cookies.set(LINK_CLICK_SEEN_COOKIE, code, linkClickSeenCookieOptions(secure));
+  const code = result.valid ? result.code : result.reason === "unavailable" ? candidate : null;
+  if (code && countable && (await allowed)) {
+    let accepted = false;
     try {
-      (options.report ?? reportLinkClickAfterResponse)(code, options.source ?? "r");
+      accepted = (await (options.report ?? reportLinkClickWithinBudget)(code, options.source ?? "r")) !== false;
     } catch {
       // Counting never breaks the landing.
     }
+    if (accepted) response.cookies.set(LINK_CLICK_SEEN_COOKIE, code, linkClickSeenCookieOptions(secure));
   }
   return response;
 }
