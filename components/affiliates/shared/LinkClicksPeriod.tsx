@@ -46,6 +46,11 @@ export function PeriodStat({ label, labelOne, value, measure, testId, className 
         <p className="mt-3 text-xs leading-7 text-[#64717a]" data-measure={measure} data-unavailable="true">
           Not available
         </p>
+      ) : typeof value === "string" && !/\d/.test(value) ? (
+        // A sentence ("Not enough clicks yet") reads as a sentence, not as a numeral; it wraps cleanly at 390 px.
+        <p className="mt-3 text-sm font-medium leading-7 text-[#20282c]" data-measure={measure} data-sentence="true">
+          {value}
+        </p>
       ) : (
         <p className="mt-3 font-mono text-[28px] font-medium leading-7 tabular-nums text-[#20282c]" data-measure={measure}>
           {typeof value === "number" ? formatCount(value) : value}

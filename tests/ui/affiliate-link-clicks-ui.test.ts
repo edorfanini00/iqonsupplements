@@ -271,6 +271,9 @@ it("admin Link clicks view (T39): totals = sum of rows for every period, exact c
   expect(total("clicks")).toBe("2");
   expect(total("orders")).toBe("64");
   expect(total("conversion")).toBe("Not enough clicks yet");
+  // The sentence reads in sentence type (no 28 px numeral wrap at 390 px), the counts keep the numeral style.
+  expect(screen.getByTestId("link-clicks-total-conversion").querySelector("[data-measure]")?.getAttribute("data-sentence")).toBe("true");
+  expect(screen.getByTestId("link-clicks-total-clicks").querySelector("[data-measure]")?.getAttribute("data-sentence")).toBeNull();
   expect(document.body.textContent).not.toMatch(/3,200/);
   expect(screen.getByTestId("admin-link-clicks-cards").textContent).toContain("Orders 64");
   fireEvent.click(screen.getByRole("button", { name: "7 days" }));
