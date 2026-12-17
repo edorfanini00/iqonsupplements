@@ -87,6 +87,29 @@ endpoint here, and Health's endpoint accepts nothing without both checks. When t
 Privacy: no IP address, user agent, cookie or visitor id leaves this storefront or is stored; the user agent is only
 read in memory to skip bots. Health stores one counter per affiliate, New York day, store and source.
 
+## Sign ups from share links (T42)
+
+Owner ask (Dec 17, 2026): see not only clicks but how many people sign up from each affiliate's link, in the admin and
+on the affiliate's own dashboard. On this storefront a sign up is the native `/account` passwordless sign-in that
+**created** the Shopify customer while the browser still carried the link cookie (`iqon_affiliate_code`, set by a counted
+`/r/<CODE>` landing). An existing customer logging in is never a sign up.
+
+- Decision (`lib/customer-account/link-signup.ts`): after the session is created in `callbackRoute`, and only when the
+  link cookie is present, one extra Customer Account read (`IQONLinkSignupCustomer`: id, `creationDate`, email). The
+  customer is new when it is the signed-in customer and `creationDate` lies within the login transaction's lifetime
+  (10 minutes) before the callback. Shopify creates the customer when the passwordless code is verified, moments before
+  the redirect back, so a genuine first sign-in always falls inside that window.
+- Report (`reportLinkSignup` in `lib/affiliate-link-clicks.server.ts`): `POST <Health>/api/integrations/body/link-signups`,
+  signed exactly like a click (relay identity, timestamp + HMAC of the body), body `{accountKey, code, emailHmac}`:
+  `accountKey` = SHA-256 of `daily:<customer gid>` (the once-per-account key), `emailHmac` = HMAC-SHA256 of the lowercased
+  email with the relay secret so Health can refuse the affiliate's own account without receiving the email (null when
+  Shopify returned none). No email, name, gid, IP or user agent travels; Health stores only the hashes.
+- Health applies the shared rules: the code must belong to an active affiliate, the account must not be the affiliate's
+  own, nothing before the tracking start, once per account. It answers `202 {counted:true}` only when it stored the row.
+- Bounded like a click (1.5 s budget, 3 s timeout, `after` handoff); every failure is swallowed. The sign-in response is
+  identical whether or not the report happened. The relay env (`SHARED_AFFILIATE_*`) unset means nothing is sent.
+- No schema change on this storefront; the `affiliate_link_signups` table and its migration live in IQON Health.
+
 ## Dashboard
 
 `components/affiliates/SupplementsCode.tsx` shows "Your Supplements & Skincare link" (owner label, Dec 16) with a Copy button once the Daily code is confirmed active.
@@ -99,10 +122,15 @@ one conversion line), read through the relayed `GET /api/affiliates/link-clicks`
 `lib/affiliate-link-clicks.ts`, the same constant as IQON Health's `LINK_TRACKING_START`): IQON Health counts only clicks
 and code orders on or after it, "All time" means since then and the copy says "Since Dec 16, 2026". Orders are "Orders with
 your code" (orders carry no share link attribution). Conversion (`conversionLabel`) shows only from 20 clicks and never
-above 100%, otherwise "Not enough clicks yet"; counts are exact (`formatCount`) and a count of 1 reads "Click". The admin roster's Clicks column shows the all-time total only, linked to that affiliate's row in the
+above 100%, otherwise "Not enough clicks yet"; counts are exact (`formatCount`) and a count of 1 reads "Click". Sign ups
+(T42) sit between clicks and orders on every card and in the summary ("Sign up" for 1), with a "Sign up rate" line under
+the conversion that follows the same 20-click rule (`signupRateLabel`); an older Health or a failed read says "Not available",
+never 0. The admin roster's Clicks column shows the all-time total only, linked to that affiliate's row in the
 admin Link clicks view (`/affiliates/admin/link-clicks`, sidebar item next to Affiliates; steer 3): totals for the period,
 the same switcher, search, a sortable table from 1024px (compact cards on phones) with Peptides clicks, Supplements &
-Skincare clicks, total clicks, orders and conversion per affiliate, 50 per page, and Export CSV. Its data is the relayed
+Skincare clicks, total clicks, orders, conversion, sign ups and sign up rate per affiliate (all sortable), 50 per page, and
+Export CSV (Health adds the "Sign ups" and "Sign up rate" columns). The month over month tiles and table gain a "Sign ups"
+measure, second, when Health sends it. Its data is the relayed
 `GET /api/affiliates/admin/link-clicks` (`?format=csv&period=` for the export; `lib/affiliates/shared-route-allowlist.ts`),
 which IQON Health answers with the same two queries as the affiliate dashboard, admin session only (401 / 403 enforced
 there). The relay never reflects `Content-Disposition`, so the export anchor carries its own `download` name.
@@ -147,8 +175,13 @@ stay deployed there before this storefront reports; if Health is older, reports 
 
 - `tests/ui/affiliate-links.test.ts`: capture rules, cookie attributes, open redirects, proxy `?code=`, read-only lookup (vitest, CI).
 - `tests/ui/affiliate-link-clicks.test.ts`: which landings are reported, repeat cookie, bots/HEAD/prefetch, the signed
-  report (headers, HMAC, no visitor data, timeout, never throws), relayed read (vitest, CI).
-- `tests/ui/affiliate-link-clicks-ui.test.ts`: dashboard "Your links" card (period switcher, summary, per-link clicks / orders / conversion, unavailable states), roster Clicks column and the admin Link clicks view.
+  report (headers, HMAC, no visitor data, timeout, never throws), the signed sign up report (T42: hashed body, never the
+  gid or email, 202 counted only, budget), the sign up rate rule, relayed read (vitest, CI).
+- `tests/ui/affiliate-link-clicks-ui.test.ts`: dashboard "Your links" card (period switcher, summary, per-link clicks / sign ups / orders / conversion / sign up rate, unavailable states, older-Health payloads), roster Clicks column and the admin Link clicks view (sign ups and sign up rate columns, totals, sort).
+- `tests/customer-account/link-signup.test.ts`: T42 sign-in hook against the fake provider and a real session store: a
+  customer created during the login with the link cookie is reported once (hash + HMAC body, signed), an existing customer
+  or a sign-in without the cookie never is, and a Health outage, refusal or failed read leaves the sign-in untouched
+  (`scripts/account-test-db.sh node --import tsx --test tests/customer-account/link-signup.test.ts`, CI customer-account step).
 - `tests/ui/affiliate-link-trends-ui.test.ts`: T37 helpers and shape checks (exact counts, the 20-click conversion rule, "Tracking started"), the
   trend chart, the month over month tiles, both blocks on the dashboard card and the admin view (combined chart and tiles, the
   "Month over month" table view and sort, the open row's relayed `?view=trend&affiliate=` fetch, older-Health payloads).

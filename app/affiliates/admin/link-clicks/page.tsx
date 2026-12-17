@@ -1,10 +1,11 @@
 "use client";
 /**
  * Admin "Link clicks" view (owner steer 3, 2026-12-16): every affiliate's
- * share-link clicks and code orders broken down by affiliate. One period
+ * share-link clicks, sign ups (T42) and code orders broken down by affiliate. One period
  * switcher (Today / 7 days / 30 days / All time) drives the totals, the table
  * and the CSV export. Table: one row per affiliate (name, code, Peptides
- * clicks, Supplements & Skincare clicks, total clicks, orders, conversion),
+ * clicks, Supplements & Skincare clicks, total clicks, orders, conversion,
+ * sign ups, sign up rate),
  * default sort total clicks descending, every numeric column sortable,
  * search by name or code, affiliates with no clicks last, 50 rows per page.
  * On a phone each affiliate is a compact card (name and code, then the three
@@ -16,8 +17,8 @@
  * T37: the totals section also draws every affiliate's daily clicks with the
  * conversion line (7 / 30 / 90 days, per link or combined) and the month
  * over month tiles. The table has a second view, "Month over month", whose
- * five columns (clicks, orders with code, conversion, sales, commission
- * earned) sort by the change against the same days last month; opening a row
+ * six columns (clicks, sign ups, orders with code, conversion, sales,
+ * commission earned) sort by the change against the same days last month; opening a row
  * shows that affiliate's own trend and tiles (one lazy fetch per affiliate,
  * `?view=trend&affiliate=<id>`, relayed on the same path). Health computes
  * and preformats everything; an older Health shows the table as before.
@@ -34,6 +35,8 @@ import {
   conversionLabel,
   conversionPercent,
   LINK_TRACKING_START_LABEL,
+  signupRateLabel,
+  signupRatePercent,
   sumCounts,
   DEFAULT_LINK_PERIOD,
   LINK_LABELS,
@@ -41,7 +44,8 @@ import {
   type WindowCounts,
 } from "@/lib/affiliate-link-clicks";
 
-type Counts = { clicks: WindowCounts | null; orders: WindowCounts | null };
+/** `signups` (T42) is absent on an older Health payload and null when its table could not be read. */
+type Counts = { clicks: WindowCounts | null; orders: WindowCounts | null; signups?: WindowCounts | null };
 interface AffiliateEntry {
   id: string;
   name: string;
@@ -58,6 +62,8 @@ interface Payload {
   today: string;
   clicksAvailable: boolean;
   ordersAvailable: boolean;
+  /** T42: false when the sign up table could not be read. Absent on an older payload. */
+  signupsAvailable?: boolean;
   affiliates: AffiliateEntry[];
   /** T37: every affiliate combined; undefined when Health did not send them. */
   trend: TrendSeries | null | undefined;
@@ -80,10 +86,13 @@ interface Row {
   orders: number | null;
   /** Orders per click (0..1) when a rate is shown (conversionPercent rule), null otherwise; sort key only. */
   conversion: number | null;
+  signups: number | null;
+  /** Sign ups per click (0..1) under the same 20 click rule as conversion, null otherwise; sort key only. */
+  signupRate: number | null;
   mom: MomReading[] | null;
 }
 
-type PeriodSortKey = "healthClicks" | "dailyClicks" | "totalClicks" | "orders" | "conversion";
+type PeriodSortKey = "healthClicks" | "dailyClicks" | "totalClicks" | "orders" | "conversion" | "signups" | "signupRate";
 type MomSortKey = `mom:${MomMeasure}`;
 type SortKey = PeriodSortKey | MomSortKey;
 type TableView = "period" | "mom";
@@ -98,6 +107,7 @@ function toRow(a: AffiliateEntry, period: LinkPeriod): Row {
   // The same helper the affiliate's own card uses, so a row here equals that affiliate's view.
   const totalClicks = sumCounts([a.health.clicks, a.daily.clicks], period);
   const orders = sumCounts([a.health.orders, a.daily.orders], period);
+  const signups = sumCounts([a.health.signups ?? null, a.daily.signups ?? null], period);
   return {
     id: a.id,
     name: a.name,
@@ -108,6 +118,8 @@ function toRow(a: AffiliateEntry, period: LinkPeriod): Row {
     totalClicks,
     orders,
     conversion: totalClicks === null || orders === null || conversionPercent(totalClicks, orders) === null ? null : orders / totalClicks,
+    signups,
+    signupRate: totalClicks === null || signups === null || signupRatePercent(totalClicks, signups) === null ? null : signups / totalClicks,
     mom: a.mom,
   };
 }
@@ -120,6 +132,7 @@ function momChangeOf(row: Pick<Row, "mom">, measure: MomMeasure): number | null 
 
 const cell = (value: number | null) => (value === null ? "Not available" : formatCount(value));
 const conversionText = (row: Row) => conversionLabel(row.totalClicks, row.orders);
+const signupRateText = (row: Row) => signupRateLabel(row.totalClicks, row.signups);
 
 type Sort = { key: SortKey; dir: "asc" | "desc" };
 
@@ -221,7 +234,8 @@ function AdminLinkClicksView() {
     // Totals are the sum of the rows through the same helper, so totals = rows = CSV = each affiliate's own view.
     const clicks = !data?.clicksAvailable ? null : sumCounts(data.affiliates.flatMap((a) => [a.health.clicks, a.daily.clicks]), period);
     const orders = !data?.ordersAvailable ? null : sumCounts(data.affiliates.flatMap((a) => [a.health.orders, a.daily.orders]), period);
-    return { clicks, orders, conversion: conversionLabel(clicks, orders) };
+    const signups = !data?.signupsAvailable ? null : sumCounts(data.affiliates.flatMap((a) => [a.health.signups ?? null, a.daily.signups ?? null]), period);
+    return { clicks, orders, conversion: conversionLabel(clicks, orders), signups, signupRate: signupRateLabel(clicks, signups) };
   }, [data, period]);
 
   const sorted = useMemo(() => sortRows(rows, search, sort), [rows, search, sort]);
@@ -275,7 +289,7 @@ function AdminLinkClicksView() {
       <PageHeader
         eyebrow="Affiliates"
         title="Link clicks"
-        description={`Clicks on every affiliate's share links, the orders placed with their codes and the conversion, by period. ${LINK_TRACKING_START_LABEL}, when link tracking started from zero.`}
+        description={`Clicks on every affiliate's share links, the sign ups and orders that followed and the conversion, by period. ${LINK_TRACKING_START_LABEL}, when link tracking started from zero.`}
         actions={
           <a
             href={exportHref}
@@ -293,7 +307,7 @@ function AdminLinkClicksView() {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <h2 className="text-sm font-medium leading-5 text-[#20282c]">All affiliates</h2>
-            <p className="mt-1 text-sm leading-5 text-[#64717a]">Both links, New York days. {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Repeat clicks within 30 minutes and link previews are not counted. Conversion shows from 20 clicks.</p>
+            <p className="mt-1 text-sm leading-5 text-[#64717a]">Both links, New York days. {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Repeat clicks within 30 minutes and link previews are not counted. Sign ups are new accounts created after arriving through a link, counted once each. Conversion and sign up rate show from 20 clicks.</p>
           </div>
           <PeriodSwitcher value={period} onChange={(p) => { setPeriod(p); setPage(0); }} className="lg:shrink-0" />
         </div>
@@ -301,6 +315,8 @@ function AdminLinkClicksView() {
           <PeriodStat label="Clicks" labelOne="Click" value={data ? totals.clicks : null} measure="clicks" testId="link-clicks-total-clicks" />
           <PeriodStat label="Orders with their codes" labelOne="Order with their codes" value={data ? totals.orders : null} measure="orders" testId="link-clicks-total-orders" />
           <PeriodStat label="Conversion" value={data ? totals.conversion : null} measure="conversion" testId="link-clicks-total-conversion" />
+          <PeriodStat label="Sign ups" labelOne="Sign up" value={data ? totals.signups : null} measure="signups" testId="link-clicks-total-signups" />
+          <PeriodStat label="Sign up rate" value={data ? totals.signupRate : null} measure="signup-rate" testId="link-clicks-total-signup-rate" />
         </div>
         {data && data.trend !== undefined ? (
           <div className="mt-8 border-t border-[#20282c]/10 pt-6" data-testid="admin-link-clicks-trend">
@@ -401,6 +417,11 @@ function AdminLinkClicksView() {
                       <span className="mx-2">·</span>
                       Conversion <span className="font-mono tabular-nums text-[#20282c]">{conversionText(r)}</span>
                     </p>
+                    <p className="mt-1.5 text-xs text-[#64717a]" data-measure="card-signups">
+                      {r.signups === 1 ? "Sign up" : "Sign ups"} <span className="font-mono tabular-nums text-[#20282c]">{cell(r.signups)}</span>
+                      <span className="mx-2">·</span>
+                      Sign up rate <span className="font-mono tabular-nums text-[#20282c]">{signupRateText(r)}</span>
+                    </p>
                   </>
                 ) : (
                   <div className="mt-4 grid grid-cols-2 gap-x-3 gap-y-4" data-testid="admin-link-clicks-card-mom">
@@ -421,7 +442,7 @@ function AdminLinkClicksView() {
             ))}
           </ul>
           {/* Desktop: the table. */}
-          <div className="hidden lg:block glass-surface rounded-lg overflow-hidden">
+          <div className="hidden lg:block glass-surface rounded-lg overflow-x-auto">
             <table className="w-full text-sm" data-testid="admin-link-clicks-table">
               <thead>
                 <tr className="border-b border-[#20282c]/10">
@@ -434,6 +455,8 @@ function AdminLinkClicksView() {
                       <SortTh label="Total clicks" sortKey="totalClicks" sort={sort} onSort={toggleSort} />
                       <SortTh label="Orders" sortKey="orders" sort={sort} onSort={toggleSort} />
                       <SortTh label="Conversion" sortKey="conversion" sort={sort} onSort={toggleSort} />
+                      <SortTh label="Sign ups" sortKey="signups" sort={sort} onSort={toggleSort} />
+                      <SortTh label="Sign up rate" sortKey="signupRate" sort={sort} onSort={toggleSort} />
                     </>
                   ) : (
                     MOM_MEASURES.map((m) => <SortTh key={m.key} label={m.label} sortKey={`mom:${m.key}`} sort={sort} onSort={toggleSort} />)
@@ -450,7 +473,7 @@ function AdminLinkClicksView() {
                     data-open={openId === r.id || undefined}
                     className={`border-b border-[#20282c]/5 last:border-0 ${r.id === highlightId ? "border-l-4 border-l-[#20282c] bg-[#20282c]/[0.10]" : ""}`}
                   >
-                    <td className="py-4 px-5 font-medium text-[#20282c]">
+                    <td className="py-4 px-3 font-medium text-[#20282c]">
                       <button
                         type="button"
                         onClick={() => toggleOpen(r.id)}
@@ -462,7 +485,7 @@ function AdminLinkClicksView() {
                         {openId === r.id ? <ChevronUp className="h-3.5 w-3.5 text-[#64717a]" aria-hidden /> : <ChevronDown className="h-3.5 w-3.5 text-[#64717a]" aria-hidden />}
                       </button>
                     </td>
-                    <td className="py-4 px-5">
+                    <td className="py-4 px-3">
                       <span className="inline-flex items-center font-mono text-xs px-2.5 py-1 rounded-full bg-[#20282c]/5 border border-[#20282c]/10">{r.code}</span>
                       {r.dailyCode && r.dailyCode !== r.code ? (
                         <span className="ml-2 inline-flex items-center font-mono text-xs px-2.5 py-1 rounded-full bg-[#20282c]/5 border border-[#20282c]/10">{r.dailyCode}</span>
@@ -474,7 +497,9 @@ function AdminLinkClicksView() {
                         <Td value={r.dailyClicks} measure="dailyClicks" />
                         <Td value={r.totalClicks} measure="totalClicks" strong />
                         <Td value={r.orders} measure="orders" />
-                        <td className="py-4 px-5 text-right font-mono tabular-nums text-[#64717a]" data-measure="conversion">{conversionText(r)}</td>
+                        <td className="py-4 px-3 text-right font-mono tabular-nums text-[#64717a]" data-measure="conversion">{conversionText(r)}</td>
+                        <Td value={r.signups} measure="signups" />
+                        <td className="py-4 px-3 text-right font-mono tabular-nums text-[#64717a]" data-measure="signupRate">{signupRateText(r)}</td>
                       </>
                     ) : (
                       MOM_MEASURES.map((m) => <MomTd key={m.key} reading={r.mom?.find((x) => x.measure === m.key) ?? null} measure={m.key} />)
@@ -482,7 +507,7 @@ function AdminLinkClicksView() {
                   </tr>
                   {openId === r.id ? (
                     <tr data-panel={r.id} className="border-b border-[#20282c]/5 last:border-0">
-                      <td colSpan={7} className="px-5 pb-6 pt-1">
+                      <td colSpan={9} className="px-3 pb-6 pt-1">
                         <AffiliatePanel name={r.name} detail={details[r.id]} testId={`admin-link-clicks-panel-${r.id}`} />
                       </td>
                     </tr>
@@ -520,7 +545,7 @@ function CardStat({ label, value }: { label: string; value: number | null }) {
 }
 
 function Th({ children }: { children: React.ReactNode }) {
-  return <th scope="col" className="py-3.5 px-5 text-left text-xs font-medium text-[#64717a]">{children}</th>;
+  return <th scope="col" className="py-3.5 px-3 text-left text-xs font-medium text-[#64717a]">{children}</th>;
 }
 
 function SortTh({
@@ -537,7 +562,7 @@ function SortTh({
   const active = sort.key === sortKey;
   const Icon = active ? (sort.dir === "desc" ? ArrowDown : ArrowUp) : ArrowUpDown;
   return (
-    <th scope="col" aria-sort={active ? (sort.dir === "desc" ? "descending" : "ascending") : "none"} className="py-3.5 px-5 text-right text-xs font-medium text-[#64717a]">
+    <th scope="col" aria-sort={active ? (sort.dir === "desc" ? "descending" : "ascending") : "none"} className="py-3.5 px-3 text-right text-xs font-medium text-[#64717a]">
       <button type="button" onClick={() => onSort(sortKey)} className={`inline-flex items-center gap-1.5 whitespace-nowrap transition-colors hover:text-[#20282c] ${active ? "text-[#20282c]" : ""}`}>
         {label}
         <Icon className="h-3 w-3" />
@@ -560,7 +585,7 @@ function MomValue({ value, className = "" }: { value: string | null; className?:
 /** Month over month cell: the month to date figure with the change beneath it. */
 function MomTd({ reading, measure }: { reading: MomReading | null; measure: MomMeasure }) {
   return (
-    <td className="py-3 px-5 text-right align-top" data-measure={`mom:${measure}`}>
+    <td className="py-3 px-3 text-right align-top" data-measure={`mom:${measure}`}>
       {reading === null || reading.value === null ? (
         <span className="text-xs text-[#64717a]">{MEASURE_UNAVAILABLE}</span>
       ) : (
@@ -602,7 +627,7 @@ function AffiliatePanel({ name, detail, testId }: { name: string; detail: Affili
 
 function Td({ value, measure, strong }: { value: number | null; measure: string; strong?: boolean }) {
   return (
-    <td className={`py-4 px-5 text-right font-mono tabular-nums ${strong ? "text-[#20282c]" : "text-[#64717a]"}`} data-measure={measure}>
+    <td className={`py-4 px-3 text-right font-mono tabular-nums ${strong ? "text-[#20282c]" : "text-[#64717a]"}`} data-measure={measure}>
       {value === null ? <span className="font-sans text-xs">Not available</span> : formatCount(value)}
     </td>
   );

@@ -9,10 +9,12 @@ import { prisma } from "../db/prisma";
 import { isDatabaseConfigured } from "../db/database";
 import type { ApiError, SessionState, SubscriptionAction } from "./types";
 import { parseAddress, profileSchema, fieldErrors, subscriptionActionSchema } from "./validation";
+import { LINK_SIGNUP_CUSTOMER, linkSignupCode, newAccountFromSignIn, type LinkSignupCustomer } from "./link-signup";
+import { reportLinkSignupWithinBudget } from "../affiliate-link-clicks.server";
 import { gid, mapAddress, mapOrderDetail, mapOrderSummary, mapOverview, mapProfile, mapSubscriptionDetail, mapSubscriptionSummary, numericId } from "./view";
 
 export type Deps = {env?: Record<string, string | undefined>; fetcher?: Fetcher; now?: () => number; store?: SessionStore; waitMs?: number; pollMs?: number; refreshTimeoutMs?: number};
-type Ctx = {config: CustomerAccountConfig; fetcher: Fetcher; now: () => number; store: SessionStore; waitMs?: number; pollMs?: number; refreshTimeoutMs?: number};
+type Ctx = {config: CustomerAccountConfig; env: Record<string, string | undefined>; fetcher: Fetcher; now: () => number; store: SessionStore; waitMs?: number; pollMs?: number; refreshTimeoutMs?: number};
 
 let defaultStore: SessionStore | null = null;
 function sessionStore(env: Record<string, string | undefined>) {
@@ -43,7 +45,7 @@ function context(deps: Deps): Ctx | null | "invalid" {
     const config = customerAccountConfig(deps.env ?? process.env);
     if (!config) return null;
     const env = deps.env ?? process.env;
-    return {config, fetcher: deps.fetcher ?? fetch, now: deps.now ?? Date.now, store: deps.store ?? sessionStore(env), waitMs: deps.waitMs, pollMs: deps.pollMs, refreshTimeoutMs: deps.refreshTimeoutMs};
+    return {config, env, fetcher: deps.fetcher ?? fetch, now: deps.now ?? Date.now, store: deps.store ?? sessionStore(env), waitMs: deps.waitMs, pollMs: deps.pollMs, refreshTimeoutMs: deps.refreshTimeoutMs};
   } catch (error) {
     if (error instanceof AccountUnavailable) {
       // Configuration problems are operator-visible but never echo secret values.
@@ -89,11 +91,14 @@ export async function callbackRoute(request: Request, deps: Deps = {}) {
     const claims = await verifyIdToken(config, tokens.idToken, tx.nonce, fetcher, now());
     if (claims.subShape !== "string") console.info(`[customer-account] sign-in: id_token sub claim is ${claims.subShape}; customer identity comes from the Customer Account API`);
     // The session's customer is whoever the new access token reads as, per Shopify itself.
-    const customerId = await signedInCustomerId({config, fetcher, now, store}, tokens);
+    const customerId = await signedInCustomerId(ctx, tokens);
     // A fresh session row and cookie on every sign-in: no fixation from any earlier cookie. This is
     // the only response that ever sets the session cookie.
     const {cookie} = await createSession(config, store, customerId, tokens, now());
     void store.purge(now(), 7 * 24 * 60 * 60 * 1000, 25).catch(() => {});
+    // Share-link sign up (T42): a sign-in that created this customer while the browser carries the affiliate link
+    // cookie is reported to IQON Health (counts only). Bounded, never affects the sign-in.
+    await reportLinkSignup(ctx, request, tokens, customerId);
     return redirect(safeReturnPath(tx.returnTo), [...cleared, cookie], "no-referrer");
   } catch (error) {
     if (error instanceof StoreUnavailable) { console.warn("[customer-account] sign-in: session store unavailable"); return back("unavailable"); }
@@ -134,6 +139,26 @@ async function signedInCustomerId(ctx: Ctx, tokens: CustomerSession["tokens"]) {
   const id = data.customer?.id;
   if (typeof id !== "string" || !/^gid:\/\/shopify\/Customer\/\d{1,20}$/.test(id)) throw new ProviderError("unavailable", "customer id missing from the Customer Account API");
   return id;
+}
+
+/**
+ * Sign ups from share links (T42, lib/customer-account/link-signup.ts): with the link cookie present, one extra read of
+ * the signed-in customer's creation time and email; a customer created within the login's own lifetime is reported to
+ * Health through the signed relay (hash of the gid and an HMAC of the email, never the values). Every failure is
+ * swallowed: the sign-in response is the same whether or not the report happened.
+ */
+async function reportLinkSignup(ctx: Ctx, request: Request, tokens: CustomerSession["tokens"], customerId: string): Promise<void> {
+  try {
+    const code = linkSignupCode(request.headers.get("cookie"));
+    if (!code) return;
+    const data = await customerGraphql<{customer?: LinkSignupCustomer}>(ctx, {tokens} as CustomerSession, LINK_SIGNUP_CUSTOMER, {});
+    const created = newAccountFromSignIn(data.customer, customerId, ctx.now());
+    if (!created) return;
+    const counted = await reportLinkSignupWithinBudget(code, customerId, created.email, {env: ctx.env, fetch: ctx.fetcher, now: ctx.now});
+    console.info(`[customer-account] share-link sign up ${counted ? "counted" : "not counted"}`);
+  } catch {
+    // A missing field, a provider hiccup or a relay problem never touches the sign-in.
+  }
 }
 
 function isPrefetch(request: Request) {

@@ -22,6 +22,8 @@ export { CONVERSION_MIN_CLICKS, CONVERSION_NOT_ENOUGH, formatCount, LINK_TRACKIN
 export const clicksText = (n: number): string => `${formatCount(n)} ${n === 1 ? "click" : "clicks"}`;
 /** "1 order with code" / "3 orders with code": code orders are never presented as link conversions. */
 export const ordersText = (n: number): string => `${formatCount(n)} ${n === 1 ? "order" : "orders"} with code`;
+/** "1 sign up" / "3 sign ups" (T42): new accounts created after arriving through the link, counted once each. */
+export const signupsText = (n: number): string => `${formatCount(n)} ${n === 1 ? "sign up" : "sign ups"}`;
 
 /** Orders per click as a percentage (0..100) only when it is a real rate: at least CONVERSION_MIN_CLICKS clicks and no more orders than clicks. */
 export function conversionRate(clicks: number, orders: number): number | null {
@@ -56,6 +58,8 @@ export interface TrendPoint {
   clicks: number;
   orders: number;
   conversion: number | null;
+  /** Sign ups that day (T42); absent from an older Health. */
+  signups?: number;
 }
 
 /** The chart's slice of the relayed payload (`trend`). */
@@ -69,19 +73,25 @@ export interface TrendSeries {
 }
 
 /** Whole-range totals for the chart's summary line: exact counts and the range's conversion (or null: not enough clicks). */
-export function rangeSummary(points: readonly TrendPoint[]): { clicks: number; orders: number; conversion: string | null } {
+export function rangeSummary(points: readonly TrendPoint[]): { clicks: number; orders: number; conversion: string | null; signups: number | null } {
   let clicks = 0;
   let orders = 0;
+  let signups: number | null = 0;
   for (const p of points) {
     clicks += p.clicks;
     orders += p.orders;
+    // A series from before sign ups were tracked has no sign up counts at all (T42): say nothing rather than 0.
+    if (p.signups === undefined) signups = null;
+    else if (signups !== null) signups += p.signups;
   }
-  return { clicks, orders, conversion: conversionText(clicks, orders) };
+  return { clicks, orders, conversion: conversionText(clicks, orders), signups };
 }
 
-export type MomMeasure = "clicks" | "orders" | "conversion" | "sales" | "commission";
+export type MomMeasure = "clicks" | "signups" | "orders" | "conversion" | "sales" | "commission";
+/** The tiles and admin columns in display order; a Health that does not send a measure simply shows fewer tiles. */
 export const MOM_MEASURES: readonly { key: MomMeasure; label: string }[] = [
   { key: "clicks", label: "Clicks" },
+  { key: "signups", label: "Sign ups" },
   { key: "orders", label: "Orders with code" },
   { key: "conversion", label: "Conversion" },
   { key: "sales", label: "Sales" },
@@ -142,7 +152,7 @@ const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Num
 const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
 
 export const isTrendPoint = (v: unknown): v is TrendPoint =>
-  isRecord(v) && isDay(v.day) && isFiniteNumber(v.clicks) && isFiniteNumber(v.orders) && (v.conversion === null || isFiniteNumber(v.conversion));
+  isRecord(v) && isDay(v.day) && isFiniteNumber(v.clicks) && isFiniteNumber(v.orders) && (v.conversion === null || isFiniteNumber(v.conversion)) && (v.signups === undefined || isFiniteNumber(v.signups));
 const isTrendPoints = (v: unknown): v is TrendPoint[] => Array.isArray(v) && v.every(isTrendPoint);
 
 /** The `trend` field: the series, null when Health said it is unavailable or the shape is wrong, undefined when the field is absent (older Health). */

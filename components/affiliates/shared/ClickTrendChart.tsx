@@ -31,6 +31,7 @@ import {
   ordersText,
   percentChange,
   rangeSummary,
+  signupsText,
   TREND_RANGES,
   trackingStartedText,
   type TrendPoint,
@@ -219,17 +220,20 @@ const round1 = (n: number) => Math.round(n * 10) / 10;
 /** "Fri, Dec 18: 24 clicks, 2 orders with code, conversion 8.3%" (or "conversion: Not enough clicks yet"). Counts exact. */
 export function readoutText(p: TrendPoint, ordersAvailable: boolean): string {
   const day = formatDay(p.day, { weekday: "short", month: "short", day: "numeric" });
-  if (!ordersAvailable) return `${day}: ${clicksText(p.clicks)}`;
+  // Sign ups (T42) ride along as a count when the payload carries them; the drawing is unchanged.
+  const signups = p.signups === undefined ? "" : `, ${signupsText(p.signups)}`;
+  if (!ordersAvailable) return `${day}: ${clicksText(p.clicks)}${signups}`;
   const conversion = p.conversion === null ? `conversion: ${CONVERSION_NOT_ENOUGH}` : `conversion ${pct(p.conversion)}`;
-  return `${day}: ${clicksText(p.clicks)}, ${ordersText(p.orders)}, ${conversion}`;
+  return `${day}: ${clicksText(p.clicks)}${signups}, ${ordersText(p.orders)}, ${conversion}`;
 }
 
-/** "Last 30 days: 143 clicks, 9 orders with code, conversion 6.3%" for the whole range shown. */
+/** "Last 30 days: 143 clicks, 4 sign ups, 9 orders with code, conversion 6.3%." for the whole range shown. */
 export function summaryText(series: readonly TrendPoint[], rangeLabel: string, ordersAvailable: boolean): string {
   const totals = rangeSummary(series);
-  if (!ordersAvailable) return `Last ${rangeLabel}: ${clicksText(totals.clicks)}.`;
+  const signups = totals.signups === null ? "" : `, ${signupsText(totals.signups)}`;
+  if (!ordersAvailable) return `Last ${rangeLabel}: ${clicksText(totals.clicks)}${signups}.`;
   const conversion = totals.conversion === null ? `conversion: ${CONVERSION_NOT_ENOUGH}` : `conversion ${totals.conversion}`;
-  return `Last ${rangeLabel}: ${clicksText(totals.clicks)}, ${ordersText(totals.orders)}, ${conversion}.`;
+  return `Last ${rangeLabel}: ${clicksText(totals.clicks)}${signups}, ${ordersText(totals.orders)}, ${conversion}.`;
 }
 
 /**
