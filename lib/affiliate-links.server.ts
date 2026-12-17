@@ -59,11 +59,12 @@ export async function captureAffiliateLink(
   const response = NextResponse.redirect(new URL(safeReturnPath(rawTo), url.origin), 302);
   response.headers.set("Cache-Control", "private, no-store, max-age=0");
   response.headers.set("X-Robots-Tag", "noindex, nofollow");
-  // The per-IP cap is checked alongside the Shopify lookup (not after it), so it adds no wait of its own. Only a
-  // click that could count spends a slot: a bot, a repeat or a malformed code never asks the limiter.
+  // The per-IP cap is checked alongside the Shopify lookup (not after it), so it adds at most its own 250 ms budget
+  // when Shopify answers first. Any person's navigation carrying a well-formed, non-repeated code spends a slot
+  // (Shopify has not answered yet); a bot, a repeat or a malformed code never asks the limiter.
   const candidate = normalizeAffiliateCode(rawCode);
   const countable = !!candidate && isCountableClick(request) && !isRepeatClick(readCookie(request.headers.get("cookie"), LINK_CLICK_SEEN_COOKIE), candidate);
-  const allowed = countable ? (options.allow ?? clickCountAllowed)(request).catch(() => true) : Promise.resolve(false);
+  const allowed = countable ? Promise.resolve().then(() => (options.allow ?? clickCountAllowed)(request)).catch(() => true) : Promise.resolve(false);
   const result = await lookup(rawCode);
   const secure = url.protocol === "https:";
   if (result.valid) response.cookies.set(AFFILIATE_CODE_COOKIE, result.code, affiliateCookieOptions(secure));

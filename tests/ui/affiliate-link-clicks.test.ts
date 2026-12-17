@@ -168,6 +168,10 @@ describe("per-IP click cap (T36, review T31 #3)", () => {
     expect(reported).toEqual([["GRACIE10", "r"]]);
     expect(seenOf(cookies)).toMatch(/^iqon_aff_seen=GRACIE10;/);
     expect(await clickCountAllowed(new Request(`${ORIGIN}/r/x`, { headers: FLOOD }), async () => { throw new Error("boom"); })).toBe(true);
+    // A synchronously throwing allow hook is contained too.
+    const sync = await captureAffiliateLink(new Request(`${ORIGIN}/r/GRACIE10`, { headers: FLOOD }), "GRACIE10", null, lookup, { allow: () => { throw new Error("sync"); }, report: () => true });
+    expect(sync.status).toBe(302);
+    expect(seenOf(sync.headers.getSetCookie())).toMatch(/^iqon_aff_seen=GRACIE10;/);
   });
 
   it("fails open: a limiter that does not answer within its budget still lets the click count, and the landing is not held", async () => {
@@ -191,8 +195,8 @@ describe("per-IP click cap (T36, review T31 #3)", () => {
 
 describe("repeat cookie only for an accepted click (T36, review T31 #5)", () => {
   it("a report Health rejected or that failed sets no repeat cookie; the landing and code cookie are unchanged", async () => {
-    for (const outcome of [false, Promise.resolve(false), Promise.reject(new Error("relay down"))]) {
-      const { response, reported, cookies } = await land("gracie10", BROWSER, "r", "GET", () => outcome);
+    for (const outcome of [() => false, () => Promise.resolve(false), () => Promise.reject(new Error("relay down")), () => { throw new Error("sync boom"); }]) {
+      const { response, reported, cookies } = await land("gracie10", BROWSER, "r", "GET", outcome);
       expect(response.status).toBe(302);
       expect(reported).toEqual([["GRACIE10", "r"]]);
       expect(cookies.some((c) => c.startsWith("iqon_affiliate_code=GRACIE10;"))).toBe(true);
@@ -216,14 +220,17 @@ describe("repeat cookie only for an accepted click (T36, review T31 #5)", () => 
       await vi.advanceTimersByTimeAsync(1);
       expect(await pending).toBe(false);
       expect(fetcher).toHaveBeenCalledTimes(1);
-      release(new Response(null, { status: 202 })); // the late answer is swallowed
+      release(new Response(JSON.stringify({ ok: true, counted: true }), { status: 202 })); // the late answer is swallowed
       await vi.advanceTimersByTimeAsync(LINK_CLICK_REPORT_TIMEOUT_MS);
     } finally {
       vi.useRealTimers();
     }
-    // A prompt 202 is accepted; a prompt non-202 is not.
-    expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: (async () => new Response(null, { status: 202 })) as never })).toBe(true);
-    expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: (async () => new Response(null, { status: 503 })) as never })).toBe(false);
+    // A prompt 202 counted:true is accepted; a 202 whose write failed on Health (counted:false), a bodiless 202 and a non-202 are not.
+    const answer = (status: number, body: string | null) => (async () => new Response(body, { status })) as never;
+    expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: answer(202, JSON.stringify({ ok: true, counted: true })) })).toBe(true);
+    expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: answer(202, JSON.stringify({ ok: true, counted: false })) })).toBe(false);
+    expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: answer(202, null) })).toBe(false);
+    expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: answer(503, null) })).toBe(false);
   });
 });
 

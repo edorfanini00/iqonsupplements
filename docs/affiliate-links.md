@@ -67,15 +67,18 @@ IQON Health's database is the only click store; this storefront only reports. On
   Secure in production, Max-Age 1800; it holds only the code). The cookie is set only when Health accepted the click
   within the budget below, so a lost click never silences that browser for 30 minutes;
 - this IP has counted fewer than 60 clicks in the current 10-minute window (`clickCountAllowed`, on the shared
-  Postgres-backed `enforceRateLimit` in `lib/affiliates/rate-limit.ts`, key `share-link-click`, checked alongside the
-  Shopify lookup so it adds no wait). Over the cap the shopper still lands with the code cookie; the click is simply not
+  Postgres-backed `enforceRateLimit` in `lib/affiliates/rate-limit.ts`, loaded on first use so the proxy bundle does not
+  instantiate Prisma at module load; key `share-link-click`; checked alongside the Shopify lookup, so it adds at most
+  250 ms when Shopify answers first). Any person's navigation with a well-formed, non-repeated code spends a slot, since
+  Shopify has not answered yet. Over the cap the shopper still lands with the code cookie; the click is simply not
   reported, so a flood here cannot become a flood of signed POSTs to Health. A limiter error, or no answer within 250 ms,
   fails open and the click is reported.
 
 The landing waits at most 1.5 s for Health's answer (`LINK_CLICK_WRITE_BUDGET_MS`, the same budget Health's `/r` gives its
 own database write): `lib/affiliate-link-clicks.server.ts` (`reportLinkClickWithinBudget`) resolves false at the budget,
-hands the in-flight POST to `after()` so it finishes after the response (3 second timeout), and swallows every error. It
-POSTs `{"code","source"}` to Health
+hands the in-flight POST to `after()` so it finishes after the response (3 second timeout), and swallows every error.
+Only a `202` with `counted:true` is an accepted click; `counted:false` (Health's write failed or the code is not yet a
+confirmed affiliate code) sets no repeat cookie, so the next click reports again. It POSTs `{"code","source"}` to Health
 `/api/integrations/body/link-clicks` using the existing relay identity (`x-iqon-portal`, `Origin`, shared secret; the same
 `SHARED_AFFILIATE_*` variables as the affiliate relay) plus `x-iqon-click-timestamp` and `x-iqon-click-signature`
 (HMAC-SHA256 of `<unix seconds>\n<body>` with the shared secret; Health rejects anything older than 5 minutes). No new public

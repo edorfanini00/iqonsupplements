@@ -15,7 +15,7 @@
 import { createHmac } from "node:crypto";
 import { after } from "next/server";
 import { sharedRelayConfig } from "./affiliates/shared-relay";
-import { enforceRateLimit, type RateLimitResult } from "./affiliates/rate-limit";
+import type { RateLimitResult } from "./affiliates/rate-limit";
 import type { LinkClickSource } from "./affiliate-link-clicks";
 
 type Env = Record<string, string | undefined>;
@@ -47,9 +47,12 @@ function withinBudget<T>(promise: Promise<T>, ms: number, fallback: T): Promise<
  * Whether this click may be counted: true under the cap, true when the limiter throws or is slower than its budget
  * (fail open), false only when the limiter answered "over the limit" in time. Never throws.
  */
-export async function clickCountAllowed(request: Request, limiter: ClickLimiter = enforceRateLimit): Promise<boolean> {
+export async function clickCountAllowed(request: Request, limiter?: ClickLimiter): Promise<boolean> {
   try {
-    const result = await withinBudget(limiter(request, LINK_CLICK_RATE_KEY, LINK_CLICK_IP_LIMIT, LINK_CLICK_IP_WINDOW_MS), LINK_CLICK_LIMITER_BUDGET_MS, null);
+    // Loaded on first use: the shared limiter pulls in the Prisma client, which the proxy bundle (every ?code= landing
+    // and every /api/affiliates relay call) should not instantiate at module load. An import failure fails open too.
+    const enforce = limiter ?? (await import("./affiliates/rate-limit")).enforceRateLimit;
+    const result = await withinBudget(enforce(request, LINK_CLICK_RATE_KEY, LINK_CLICK_IP_LIMIT, LINK_CLICK_IP_WINDOW_MS), LINK_CLICK_LIMITER_BUDGET_MS, null);
     return result === null ? true : result.allowed;
   } catch {
     return true;
@@ -60,7 +63,11 @@ export function signClickRelay(secret: string, timestamp: string, body: string):
   return createHmac("sha256", secret).update(`${timestamp}\n${body}`).digest("hex");
 }
 
-/** POST the click to Health. Resolves true when Health accepted it; never throws, never waits longer than 3 s. */
+/**
+ * POST the click to Health. Resolves true only when Health answered 202 with counted:true (its own write succeeded);
+ * a 202 with counted:false (Health's write failed, or the code is not a confirmed affiliate code) is not a stored
+ * click and must not earn the repeat cookie. Never throws, never waits longer than 3 s.
+ */
 export async function reportLinkClick(
   code: string,
   source: LinkClickSource,
@@ -91,8 +98,12 @@ export async function reportLinkClick(
       redirect: "error",
       signal: AbortSignal.timeout(LINK_CLICK_REPORT_TIMEOUT_MS),
     });
-    await response.body?.cancel().catch(() => {});
-    return response.status === 202;
+    if (response.status !== 202) {
+      await response.body?.cancel().catch(() => {});
+      return false;
+    }
+    const answer = (await response.json().catch(() => null)) as { counted?: unknown } | null;
+    return answer?.counted === true;
   } catch {
     return false;
   }
