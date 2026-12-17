@@ -110,11 +110,15 @@ const LINE = "#64717a";
 const GRID = "#20282c";
 const TEXT = "#64717a";
 
-/** Smallest "nice" ceiling (1, 2, 2.5, 5 times a power of ten) at or above `max`, never below `floor`. */
-export function niceMax(max: number, floor: number): number {
+/** Steps for a count axis: a 2.5 step would put "12.5" clicks on a gridline, so counts use 1, 2, 5 only. */
+export const COUNT_STEPS: readonly number[] = [1, 2, 5, 10];
+const PERCENT_STEPS: readonly number[] = [1, 2, 2.5, 5, 10];
+
+/** Smallest "nice" ceiling (a step times a power of ten) at or above `max`, never below `floor`. */
+export function niceMax(max: number, floor: number, steps: readonly number[] = PERCENT_STEPS): number {
   if (!(max > floor)) return floor;
   const power = 10 ** Math.floor(Math.log10(max));
-  for (const m of [1, 2, 2.5, 5, 10]) if (m * power >= max) return m * power;
+  for (const m of steps) if (m * power >= max) return m * power;
   return 10 * power;
 }
 
@@ -204,7 +208,7 @@ export function ClickTrendChart({
   const n = series.length;
   const slot = n > 0 ? plotW / n : plotW;
   const barW = Math.max(2, Math.min(28, slot * 0.64));
-  const maxClicks = niceMax(Math.max(0, ...series.map((p) => p.clicks)), 4);
+  const maxClicks = niceMax(Math.max(0, ...series.map((p) => p.clicks)), 4, COUNT_STEPS);
   const showLine = !!trend?.ordersAvailable;
   const maxConv = niceMax(Math.max(0, ...series.map((p) => p.conversion ?? 0)), 10);
   const x = (i: number) => PAD.left + slot * i + slot / 2;

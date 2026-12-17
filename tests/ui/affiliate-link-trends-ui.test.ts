@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { LinkClicksCard } from "../../components/affiliates/LinkClicksCard";
-import { ClickTrendChart, niceMax, pickLabelIndices, readoutText, summaryText } from "../../components/affiliates/shared/ClickTrendChart";
+import { ClickTrendChart, COUNT_STEPS, niceMax, pickLabelIndices, readoutText, summaryText } from "../../components/affiliates/shared/ClickTrendChart";
 import { MomTiles } from "../../components/affiliates/shared/MomTiles";
 import {
   asMomReadings,
@@ -96,6 +96,8 @@ it("pure helpers: exact counts with the right unit, a conversion only from 20 cl
   expect(changeText(1)).not.toMatch(/[+–—]/);
   expect(niceMax(0, 4)).toBe(4);
   expect(niceMax(37, 4)).toBe(50);
+  expect(niceMax(23, 4)).toBe(25);
+  expect(niceMax(23, 4, COUNT_STEPS)).toBe(50);
   expect(pickLabelIndices(3, 120)).toEqual([0, 2]);
   expect(readoutText(point("2026-12-17", 1, 0), true)).toBe("Thu, Dec 17: 1 click, 0 orders with code, conversion: Not enough clicks yet");
   expect(readoutText(point("2026-12-19", 50, 2), true)).toBe("Sat, Dec 19: 50 clicks, 2 orders with code, conversion 4.0%");
