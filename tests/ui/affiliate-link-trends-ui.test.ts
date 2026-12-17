@@ -8,13 +8,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import React from "react";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { LinkClicksCard } from "../../components/affiliates/LinkClicksCard";
-import { ClickTrendChart, COUNT_STEPS, niceMax, pickLabelIndices, readoutText, summaryText } from "../../components/affiliates/shared/ClickTrendChart";
+import { axisLabelIndices, ClickTrendChart, COUNT_STEPS, headlineDelta, monotonePath, niceMax, readoutText, summaryText } from "../../components/affiliates/shared/ClickTrendChart";
 import { MomTiles } from "../../components/affiliates/shared/MomTiles";
 import {
   asMomReadings,
   asMomSeries,
   asTrendSeries,
   changeText,
+  changeValue,
   clicksText,
   conversionRate,
   conversionText,
@@ -58,7 +59,7 @@ const startedReadings = (clicks: number, orders: number, sales: string, commissi
 const comparableReadings: MomReading[] = [
   reading("clicks", "Clicks", "64", 64, { kind: "change", percent: 28, previousText: "50" }),
   reading("orders", "Orders with code", "5", 5, { kind: "change", percent: 150, previousText: "2" }),
-  reading("conversion", "Conversion", "7.8%", 0.078, { kind: "change", percent: 95, previousText: "4.0%" }),
+  reading("conversion", "Conversion", "7.8%", 0.078, { kind: "change", percent: 95, previousText: "4.0%", points: 3.8 }),
   reading("sales", "Sales", "$480.00", 480, { kind: "change", percent: -12.5, previousText: "$548.57" }),
   reading("commission", "Commission earned", "$48.00", 48, { kind: "none-last-month", text: "None in the same days last month" }),
 ];
@@ -94,11 +95,28 @@ it("pure helpers: exact counts with the right unit, a conversion only from 20 cl
   expect(rangeSummary([])).toEqual({ clicks: 0, orders: 0, conversion: null });
   expect([changeText(12.5), changeText(-3), changeText(0)]).toEqual(["Up 12.5%", "Down 3.0%", "No change"]);
   expect(changeText(1)).not.toMatch(/[+–—]/);
+  // The conversion changes in percentage points (T41): 2.7% to 2.1% reads "Down 0.6 pts", never "Down 22.2%".
+  expect([changeText(-0.6, "points"), changeText(2, "points"), changeText(0, "points")]).toEqual(["Down 0.6 pts", "Up 2.0 pts", "No change"]);
+  expect(changeValue({ kind: "change", percent: -22.2, previousText: "2.7%", points: -0.6 })).toEqual({ value: -0.6, unit: "points" });
+  expect(changeValue({ kind: "change", percent: 28, previousText: "50" })).toEqual({ value: 28, unit: "percent" });
   expect(niceMax(0, 4)).toBe(4);
   expect(niceMax(37, 4)).toBe(50);
   expect(niceMax(23, 4)).toBe(25);
   expect(niceMax(23, 4, COUNT_STEPS)).toBe(50);
-  expect(pickLabelIndices(3, 120)).toEqual([0, 2]);
+  expect(axisLabelIndices(3)).toEqual([0, 1, 2]);
+  expect(axisLabelIndices(90)).toEqual([0, 44, 89]);
+  expect(axisLabelIndices(1)).toEqual([0]);
+  // The curve is monotone: a flat run stays flat and a dip gets a horizontal tangent (no overshoot past the data).
+  expect(monotonePath([{ x: 0, y: 100 }, { x: 10, y: 100 }, { x: 20, y: 100 }])).toBe("M0.0,100.0 C3.3,100.0 6.7,100.0 10.0,100.0 C13.3,100.0 16.7,100.0 20.0,100.0");
+  expect(monotonePath([{ x: 0, y: 100 }, { x: 10, y: 20 }, { x: 20, y: 100 }])).toBe("M0.0,100.0 C3.3,60.0 6.7,20.0 10.0,20.0 C13.3,20.0 16.7,60.0 20.0,100.0");
+  // The headline's change line: percent of clicks or points of the rates shown, only against a full earlier range; nothing divides by zero.
+  const quiet = days.map((d) => point(d, 0, 0));
+  expect(headlineDelta("clicks", trend.combined, trend.health, "7 days")).toBe("Up 25.0% vs the 7 days before, 64 clicks");
+  expect(headlineDelta("clicks", trend.combined, quiet, "7 days")).toBe("No clicks in the 7 days before");
+  expect(headlineDelta("clicks", trend.combined, trend.health.slice(1), "7 days")).toBe("No earlier 7 days to compare yet");
+  expect(headlineDelta("conversion", trend.combined, trend.health, "7 days")).toBe("Up 0.3 pts vs the 7 days before, 4.7%");
+  expect(headlineDelta("conversion", trend.combined, quiet, "7 days")).toBe("Not enough clicks yet in the 7 days before");
+  expect(headlineDelta("conversion", trend.daily, trend.health, "7 days")).toBeNull();
   expect(readoutText(point("2026-12-17", 1, 0), true)).toBe("Thu, Dec 17: 1 click, 0 orders with code, conversion: Not enough clicks yet");
   expect(readoutText(point("2026-12-19", 50, 2), true)).toBe("Sat, Dec 19: 50 clicks, 2 orders with code, conversion 4.0%");
   expect(readoutText(point("2026-12-19", 50, 2), false)).toBe("Sat, Dec 19: 50 clicks");
@@ -122,22 +140,48 @@ it("payload shape checks: a well formed trend / mom passes, a malformed one read
   expect(asMomReadings(undefined)).toBeNull();
 });
 
-it("chart: bars per day from the tracking start, a conversion line only for days with 20 clicks, exact summary and readout, link and range switches, honest empty states", () => {
+it("chart: headline total and change, a smooth curve per run of days with a value, Clicks / Conversion tabs, a card on hover or tap, link and range switches, honest empty states", () => {
   const { container, rerender } = render(React.createElement(ClickTrendChart, { trend, hasDaily: true, testId: "t" }));
   const chart = screen.getByTestId("t");
   expect(chart.getAttribute("data-range")).toBe("30");
   expect(chart.getAttribute("data-link")).toBe("combined");
+  expect(chart.getAttribute("data-metric")).toBe("clicks");
+  // Headline first: the exact total, then the change line in words when no full earlier range exists.
+  expect(screen.getByTestId("t-total").textContent).toBe("80");
+  expect(chart.textContent).toContain("Clicks, last 30 days");
+  expect(screen.getByTestId("t-delta").textContent).toBe("No earlier 30 days to compare yet");
   expect(screen.getByTestId("t-summary").textContent).toBe("Last 30 days: 80 clicks, 4 orders with code, conversion 5.0%.");
   expect(container.querySelector("svg title")?.textContent).toBe("Last 30 days: 80 clicks, 4 orders with code, conversion 5.0%.");
-  const bars = [...container.querySelectorAll("rect[data-day]")];
-  expect(bars.map((b) => b.getAttribute("data-day"))).toEqual(days);
-  expect(bars.map((b) => b.getAttribute("data-clicks"))).toEqual(["30", "0", "50"]);
-  // Dec 18 has 0 clicks and 1 order: no conversion point there, so the two rated days are drawn as one line.
-  expect(container.querySelectorAll("path[d^='M']")).toHaveLength(0);
-  expect(container.querySelectorAll("circle")).toHaveLength(2);
-  expect(screen.getByTestId("t-readout").textContent).toBe("Sat, Dec 19: 50 clicks, 2 orders with code, conversion 4.0%");
+  const hits = [...container.querySelectorAll("rect[data-day]")];
+  expect(hits.map((b) => b.getAttribute("data-day"))).toEqual(days);
+  expect(hits.map((b) => b.getAttribute("data-clicks"))).toEqual(["30", "0", "50"]);
+  // Clicks are known every day: one curve (area + 2px brand line), no lone dots, a gradient fill, three date labels.
+  expect(container.querySelectorAll("[data-curve='clicks'] path")).toHaveLength(2);
+  expect(container.querySelector("[data-curve] path[stroke='#20282c']")?.getAttribute("stroke-width")).toBe("2");
+  expect(container.querySelectorAll("circle[data-lone]")).toHaveLength(0);
+  expect(container.querySelector("linearGradient")).toBeTruthy();
+  expect([...container.querySelectorAll("svg > text")].map((x) => x.textContent)).toEqual(["Dec 17", "Dec 18", "Dec 19"]);
+  expect(container.querySelector("clipPath rect")?.getAttribute("class")).toContain("motion-reduce:transition-none");
+  // No card until a day is pointed at or tapped; then date, clicks, orders and conversion for that day.
+  expect(screen.queryByTestId("t-readout")).toBeNull();
+  fireEvent.pointerDown(hits[2]);
+  expect(screen.getByTestId("t-readout").textContent).toContain("Sat, Dec 19: 50 clicks, 2 orders with code, conversion 4.0%");
+  expect(container.querySelector("[data-crosshair]")).toBeTruthy();
+  fireEvent.keyDown(container.querySelector("svg")!, { key: "ArrowLeft" });
+  expect(screen.getByTestId("t-readout").textContent).toContain("Fri, Dec 18: 0 clicks, 1 order with code, conversion: Not enough clicks yet");
+  fireEvent.keyDown(container.querySelector("svg")!, { key: "Escape" });
+  expect(screen.queryByTestId("t-readout")).toBeNull();
   expect(screen.getByTestId("t-since").textContent).toBe("Tracking started Dec 17, 2026, so the last 30 days show 3 days.");
-  expect(chart.textContent).toContain("The conversion line is drawn for days with at least 20 clicks and no more orders than clicks.");
+  // Conversion tab: the rate curve breaks on Dec 18 (no clicks, so no rate): two lone dots, no path; the headline is the range rate.
+  expect([...screen.getByRole("group", { name: "Measure" }).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Clicks", "Conversion"]);
+  expect(chart.textContent).not.toContain("drawn for days with at least 20 clicks");
+  fireEvent.click(screen.getByRole("button", { name: "Conversion" }));
+  expect(chart.getAttribute("data-metric")).toBe("conversion");
+  expect(screen.getByTestId("t-total").textContent).toBe("5.0%");
+  expect(container.querySelectorAll("[data-curve='conversion'] path")).toHaveLength(0);
+  expect(container.querySelectorAll("circle[data-lone]")).toHaveLength(2);
+  expect(chart.textContent).toContain("Conversion is drawn for days with at least 20 clicks and no more orders than clicks.");
+  fireEvent.click(screen.getByRole("button", { name: "Clicks" }));
   expect([...screen.getByRole("group", { name: "Link" }).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Both links", "Peptides", "Supplements & Skincare"]);
   expect([...screen.getByRole("group", { name: "Range" }).querySelectorAll("button")].map((b) => b.textContent)).toEqual(["7 days", "30 days", "90 days"]);
   // One row at 390 px (owner, Dec 16): the pill never wraps a label onto a second line; it scrolls sideways instead.
@@ -146,28 +190,50 @@ it("chart: bars per day from the tracking start, a conversion line only for days
   expect(pill.className).toContain("overflow-x-auto");
   expect(pill.className).not.toContain("flex-wrap");
   for (const b of pill.querySelectorAll("button")) expect(b.className).toMatch(/shrink-0 .*whitespace-nowrap/);
+  // The focus ring is drawn inside each button, so the scrolling pill cannot clip it (T41).
+  for (const b of pill.querySelectorAll("button")) expect(b.className).toMatch(/focus-visible:outline-2 focus-visible:-outline-offset-2/);
+  expect(pill.querySelector("button[aria-pressed='true']")?.className).toContain("focus-visible:outline-white");
+  expect(pill.querySelector("button[aria-pressed='false']")?.className).toContain("focus-visible:outline-[#20282c]");
   fireEvent.click(screen.getByRole("button", { name: "Supplements & Skincare" }));
   expect(chart.getAttribute("data-link")).toBe("daily");
+  expect(screen.getByTestId("t-total").textContent).toBe("16");
   expect(screen.getByTestId("t-summary").textContent).toBe("Last 30 days: 16 clicks, 1 order with code, conversion: Not enough clicks yet.");
-  expect(screen.getByTestId("t-readout").textContent).toBe("Sat, Dec 19: 10 clicks, 0 orders with code, conversion: Not enough clicks yet");
+  // Under 20 clicks the range has no rate: the Conversion headline is a sentence and the plot says why it is empty.
+  fireEvent.click(screen.getByRole("button", { name: "Conversion" }));
+  expect(screen.getByTestId("t-total").textContent).toBe("Not enough clicks yet");
+  expect(screen.getByTestId("t-total").getAttribute("data-sentence")).toBe("true");
+  expect(screen.getByTestId("t-empty").textContent).toBe("Conversion shows from 20 clicks in a day");
+  fireEvent.click(screen.getByRole("button", { name: "Clicks" }));
+  fireEvent.pointerEnter([...container.querySelectorAll("rect[data-day]")][2]);
+  expect(screen.getByTestId("t-readout").textContent).toContain("Sat, Dec 19: 10 clicks, 0 orders with code, conversion: Not enough clicks yet");
   fireEvent.click(screen.getByRole("button", { name: "7 days" }));
   expect(chart.getAttribute("data-range")).toBe("7");
+  expect(screen.queryByTestId("t-readout")).toBeNull();
   expect(screen.getByTestId("t-since").textContent).toBe("Tracking started Dec 17, 2026, so the last 7 days show 3 days.");
   expect(chart.textContent).not.toMatch(/[–—]/);
-  // Ledger down: bars stay, the line and the rate go, and the summary says only clicks.
+  // Ledger down: the clicks curve stays, the tabs and the rate go, and the summary says only clicks.
   rerender(React.createElement(ClickTrendChart, { trend: { ...trend, ordersAvailable: false }, hasDaily: true, testId: "t" }));
   expect(screen.getByTestId("t-summary").textContent).toBe("Last 7 days: 16 clicks.");
+  expect(screen.queryByRole("group", { name: "Measure" })).toBeNull();
   expect(chart.textContent).toContain("Orders are not available right now, so conversion is not drawn.");
-  expect(container.querySelectorAll("circle")).toHaveLength(0);
+  fireEvent.pointerEnter([...container.querySelectorAll("rect[data-day]")][2]);
+  expect(screen.getByTestId("t-readout").textContent).toContain("Sat, Dec 19: 10 clicks");
+  expect(screen.getByTestId("t-readout").textContent).not.toContain("order");
   // One link only: no link selector, the Peptides series.
   rerender(React.createElement(ClickTrendChart, { trend: { ...trend, daily: null }, hasDaily: false, testId: "t" }));
   expect(screen.queryByRole("group", { name: "Link" })).toBeNull();
   expect(chart.getAttribute("data-link")).toBe("health");
   expect(screen.getByTestId("t-summary").textContent).toBe("Last 7 days: 64 clicks, 3 orders with code, conversion 4.7%.");
-  // Nothing yet, loading, unavailable.
+  // Nothing yet: an intentional empty chart (flat baseline, "First clicks will show here"), an honest 0, no change line; loading; unavailable.
   rerender(React.createElement(ClickTrendChart, { trend: { ...trend, days: [], health: [], daily: [], combined: [] }, hasDaily: true, testId: "t" }));
-  expect(chart.textContent).toContain("Tracking started Dec 17, 2026. The first day shows here tomorrow.");
-  expect(container.querySelector("svg")).toBeNull();
+  expect(screen.getByTestId("t-since").textContent).toBe("Tracking started Dec 17, 2026. The first day shows here tomorrow.");
+  expect(screen.getByTestId("t-empty").textContent).toBe("First clicks will show here");
+  expect(container.querySelector("[data-baseline='flat']")).toBeTruthy();
+  expect(screen.getByTestId("t-total").textContent).toBe("0");
+  expect(screen.queryByTestId("t-delta")).toBeNull();
+  const quiet = days.map((d) => point(d, 0, 0));
+  rerender(React.createElement(ClickTrendChart, { trend: { ...trend, health: quiet, daily: quiet, combined: quiet }, hasDaily: true, testId: "t" }));
+  expect(screen.getByTestId("t-empty").textContent).toBe("First clicks will show here");
   rerender(React.createElement(ClickTrendChart, { trend: undefined, hasDaily: true, testId: "t" }));
   expect(screen.getByRole("status").textContent).toBe("Loading the trend…");
   rerender(React.createElement(ClickTrendChart, { trend: null, hasDaily: true, testId: "t" }));
@@ -189,7 +255,12 @@ it("tiles: five measures with the preformatted value, 'Tracking started' on ever
   rerender(React.createElement(MomTiles, { mom: { ...mom, comparable: true, combined: comparableReadings }, link: "combined", testId: "m" }));
   expect(screen.getByTestId("m-clicks").textContent).toBe("Clicks64Up 28.0%from 50");
   expect(screen.getByTestId("m-sales").textContent).toBe("Sales$480.00Down 12.5%from $548.57");
+  // Conversion in points (T41): the tile shows Health's `points`, not the relative percent.
+  expect(screen.getByTestId("m-conversion").textContent).toBe("Conversion7.8%Up 3.8 ptsfrom 4.0%");
+  expect(screen.getByTestId("m-conversion").querySelector("[data-change]")?.getAttribute("data-points")).toBe("3.8");
   expect(screen.getByTestId("m-commission").textContent).toBe("Commission earned$48.00None in the same days last month");
+  // One footnote line under the tiles (T41): a refund counts on its original order's day.
+  expect(screen.getByTestId("m-note").textContent).toBe("Refunds can lower past months.");
   expect(screen.getByTestId("m-clicks").querySelector("svg.lucide-arrow-up")).toBeTruthy();
   expect(screen.getByTestId("m-sales").querySelector("svg.lucide-arrow-down")).toBeTruthy();
   // Neutral colors only: no green or red classes anywhere in the tiles.
@@ -286,6 +357,14 @@ it("admin view: combined chart and tiles in the totals, the 'Month over month' t
   expect(gracie.querySelector("[data-measure='mom:commission']")?.textContent).toBe("$48.00None in the same days last month");
   const zed = screen.getByTestId("admin-link-clicks-rows").querySelector("tr[data-affiliate='aff-3']")!;
   expect(zed.querySelector("[data-measure='mom:clicks']")?.textContent).toBe("0Tracking started Dec 17, 2026");
+  // "Not enough clicks yet" is set in the sentence style, never as a mono numeral (T41); numerals keep the mono style.
+  const zedConversion = zed.querySelector("[data-measure='mom:conversion'] [data-sentence='true']")!;
+  expect(zedConversion.textContent).toBe("Not enough clicks yet");
+  expect(zedConversion.className).toMatch(/text-xs font-medium/);
+  expect(zedConversion.className).not.toContain("font-mono");
+  expect(gracie.querySelector("[data-measure='mom:conversion'] p")?.className).toContain("font-mono");
+  const zedCard = screen.getByTestId("admin-link-clicks-cards").querySelector("li[data-affiliate='aff-3'] [data-measure='mom:conversion'] [data-sentence='true']");
+  expect(zedCard?.textContent).toBe("Not enough clicks yet");
   fireEvent.click(within(screen.getByRole("columnheader", { name: "Orders with code" })).getByRole("button"));
   expect(rowNames()).toEqual(["Gracie Test", "Maya Rivera", "Zed Zero"]);
   fireEvent.click(within(screen.getByRole("columnheader", { name: "Orders with code" })).getByRole("button"));

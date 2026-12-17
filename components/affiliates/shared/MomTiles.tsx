@@ -9,9 +9,12 @@
  * rate yet, not available.
  */
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { changeText, MEASURE_UNAVAILABLE, type MomReading, type MomSeries } from "@/lib/affiliate-link-trends";
+import { changeText, changeValue, MEASURE_UNAVAILABLE, type MomReading, type MomSeries } from "@/lib/affiliate-link-trends";
 
 export type { MomSeries } from "@/lib/affiliate-link-trends";
+
+/** The one footnote under the tiles: an adjustment counts on its original order's day, so last month can still move. */
+export const MOM_REFUND_NOTE = "Refunds can lower past months.";
 
 export function MomChangeLine({ reading, className = "" }: { reading: MomReading; className?: string }) {
   const c = reading.change;
@@ -22,12 +25,14 @@ export function MomChangeLine({ reading, className = "" }: { reading: MomReading
       </p>
     );
   }
-  const Icon = c.percent > 0 ? ArrowUp : c.percent < 0 ? ArrowDown : null;
+  // The conversion changes in percentage points ("Down 0.6 pts from 2.7%"), every other measure as a percent.
+  const { value, unit } = changeValue(c);
+  const Icon = value > 0 ? ArrowUp : value < 0 ? ArrowDown : null;
   return (
-    <p className={`flex flex-wrap items-center gap-x-1.5 text-xs leading-4 ${className}`} data-change="change" data-percent={c.percent}>
+    <p className={`flex flex-wrap items-center gap-x-1.5 text-xs leading-4 ${className}`} data-change="change" data-percent={c.percent} data-points={c.points}>
       <span className="inline-flex items-center gap-0.5 font-medium text-[#20282c]">
         {Icon ? <Icon className="h-3 w-3" aria-hidden /> : null}
-        {changeText(c.percent)}
+        {changeText(value, unit)}
       </span>
       <span className="text-[#64717a]">from {c.previousText}</span>
     </p>
@@ -68,6 +73,7 @@ export function MomTiles({
           <MomTile key={r.measure} reading={r} testId={`${testId}-${r.measure}`} />
         ))}
       </div>
+      <p className="mt-4 text-xs leading-4 text-[#64717a]" data-testid={`${testId}-note`}>{MOM_REFUND_NOTE}</p>
     </div>
   );
 }

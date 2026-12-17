@@ -202,7 +202,7 @@ export function LinkClicksCard() {
           {data.trend !== undefined ? (
             <div className="mt-8 border-t border-[#20282c]/10 pt-6" data-testid="link-clicks-trend">
               <h3 className="text-sm font-medium leading-5 text-[#20282c]">Daily clicks</h3>
-              <p className="mt-1 mb-4 text-xs leading-4 text-[#64717a]">Clicks per day with the conversion (orders per click) as a line.</p>
+              <p className="mt-1 mb-4 text-xs leading-4 text-[#64717a]">Clicks per day. Switch to Conversion for orders per click.</p>
               <ClickTrendChart trend={data.trend} hasDaily={!!data.daily && !!data.trend?.daily} />
             </div>
           ) : null}
