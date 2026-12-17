@@ -11,10 +11,16 @@
  * relayed GET /api/affiliates/link-clicks. A measure that cannot be read says
  * "Not available" (never a made-up 0, never a dash). Three text sizes:
  * 28px numbers, 14px titles, 12px labels.
+ * Below the cards (T37): the daily click trend with conversion for 7 / 30 /
+ * 90 days and the month over month tiles, both computed by IQON Health and
+ * carried in the same relayed payload (`trend`, `mom`); an older Health that
+ * does not send them simply shows neither block.
  */
 import { useEffect, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { PeriodStat, PeriodSwitcher } from "@/components/affiliates/shared/LinkClicksPeriod";
+import { ClickTrendChart, LinkSelector, type LinkChoice } from "@/components/affiliates/shared/ClickTrendChart";
+import { MomTiles } from "@/components/affiliates/shared/MomTiles";
 import {
   conversionLabel,
   conversionPercent,
@@ -26,9 +32,18 @@ import {
   type LinkPeriod,
   type WindowCounts,
 } from "@/lib/affiliate-link-clicks";
+import { asMomSeries, asTrendSeries, type MomSeries, type TrendSeries } from "@/lib/affiliate-link-trends";
 
 type LinkEntry = { code: string; url: string; clicks: WindowCounts | null; orders: WindowCounts | null };
-type Payload = { timeZone: string; today: string; health: LinkEntry | null; daily: LinkEntry | null };
+type Payload = {
+  timeZone: string;
+  today: string;
+  health: LinkEntry | null;
+  daily: LinkEntry | null;
+  /** T37: undefined when Health did not send them (older payload), null when it said they are unavailable. */
+  trend: TrendSeries | null | undefined;
+  mom: MomSeries | null | undefined;
+};
 
 const asEntry = (v: unknown): LinkEntry | null => {
   if (!v || typeof v !== "object") return null;
@@ -119,6 +134,7 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
 export function LinkClicksCard() {
   const [data, setData] = useState<Payload | null | "unavailable">(null);
   const [period, setPeriod] = useState<LinkPeriod>(DEFAULT_LINK_PERIOD);
+  const [momLink, setMomLink] = useState<LinkChoice>("combined");
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/affiliates/link-clicks", { credentials: "include", cache: "no-store", signal: controller.signal })
@@ -130,6 +146,8 @@ export function LinkClicksCard() {
           today: typeof body.today === "string" ? body.today : "",
           health: asEntry(body.health),
           daily: asEntry(body.daily),
+          trend: asTrendSeries(body.trend),
+          mom: asMomSeries(body.mom),
         };
         if (!controller.signal.aborted) setData(payload.health || payload.daily ? payload : "unavailable");
       })
@@ -181,6 +199,29 @@ export function LinkClicksCard() {
           <p className="mt-4 text-xs leading-4 text-[#64717a]" data-testid="link-clicks-note">
             {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. Repeat clicks from the same browser within 30 minutes and link previews are not counted. Orders are orders placed with that link&apos;s code since then. Conversion shows from 20 clicks.
           </p>
+          {data.trend !== undefined ? (
+            <div className="mt-8 border-t border-[#20282c]/10 pt-6" data-testid="link-clicks-trend">
+              <h3 className="text-sm font-medium leading-5 text-[#20282c]">Daily clicks</h3>
+              <p className="mt-1 mb-4 text-xs leading-4 text-[#64717a]">Clicks per day with the conversion (orders per click) as a line.</p>
+              <ClickTrendChart trend={data.trend} hasDaily={!!data.daily && !!data.trend?.daily} />
+            </div>
+          ) : null}
+          {data.mom !== undefined ? (
+            <div className="mt-8 border-t border-[#20282c]/10 pt-6" data-testid="link-clicks-mom">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-medium leading-5 text-[#20282c]">Month over month</h3>
+                  <p className="mt-1 text-xs leading-4 text-[#64717a]" data-testid="link-clicks-mom-caption">
+                    {data.mom ? `${data.mom.caption}, New York time.` : "Month to date against the same days last month."}
+                  </p>
+                </div>
+                <LinkSelector value={momLink} onChange={setMomLink} hasDaily={!!data.daily && !!data.mom?.daily} label="Month over month link" />
+              </div>
+              <div className="mt-5">
+                <MomTiles mom={data.mom} link={data.daily && data.mom?.daily ? momLink : "health"} testId="link-clicks-mom-tiles" />
+              </div>
+            </div>
+          ) : null}
         </>
       )}
     </section>

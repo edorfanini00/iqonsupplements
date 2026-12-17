@@ -107,6 +107,23 @@ Skincare clicks, total clicks, orders and conversion per affiliate, 50 per page,
 which IQON Health answers with the same two queries as the affiliate dashboard, admin session only (401 / 403 enforced
 there). The relay never reflects `Content-Disposition`, so the export anchor carries its own `download` name.
 
+Trends and month over month (T37, Dec 16): IQON Health computes both (its `lib/affiliates/link-trends.ts`) and sends them in
+the same two payloads as top-level `trend` and `mom` fields, preformatted, so this portal never redoes the math.
+`lib/affiliate-link-trends.ts` holds the types, the shape checks (a malformed field reads as not available, an absent one
+means an older Health and the blocks are not shown) and the same honesty rules: every link metric starts from zero on
+Dec 16, 2026 (New York, the T39 reset; `LINK_TRACKING_START_DAY` in `lib/affiliate-link-clicks.ts`), counts are exact ("1 click", "2 orders with code"), a conversion rate is shown only from 20 clicks,
+never when orders exceed clicks and never above 100% ("Not enough clicks yet" otherwise), and until last month lies entirely
+after the tracking start every month over month tile says "Tracking started Dec 16, 2026" (no percentage before a full
+prior period exists; a previous period of 0 reads "None in the same days last month"). `components/affiliates/shared/ClickTrendChart.tsx`
+(plain SVG: bars for clicks, the conversion line on the right axis, 7 / 30 / 90 days, "Both links" / "Peptides" /
+"Supplements & Skincare", a summary sentence and a pointer readout, fits 390px) and `components/affiliates/shared/MomTiles.tsx`
+(five tiles: clicks, orders with code, conversion, sales, commission earned; up or down arrow with "Up 12.5%" / "Down 3.0%" /
+"No change" in the theme's neutral colors, never green or red) sit below the link cards in `LinkClicksCard.tsx` ("Daily
+clicks", "Month over month"). The admin Link clicks view draws every affiliate combined in its totals section, has a second
+table view "Month over month" (five columns sorted by the change, affiliates with nothing to compare last) and opens a row
+into that affiliate's own chart and tiles through the same relayed path with `?view=trend&affiliate=<id>` (Health enforces
+admin only and answers 400 / 404 for a bad view or id; no allowlist change: the path already relays with its query).
+
 ## Configuration (owner action at deploy)
 
 Link validation needs the read-only Admin credentials on the IQON Daily Vercel project:
@@ -128,6 +145,9 @@ stay deployed there before this storefront reports; if Health is older, reports 
 - `tests/ui/affiliate-link-clicks.test.ts`: which landings are reported, repeat cookie, bots/HEAD/prefetch, the signed
   report (headers, HMAC, no visitor data, timeout, never throws), relayed read (vitest, CI).
 - `tests/ui/affiliate-link-clicks-ui.test.ts`: dashboard "Your links" card (period switcher, summary, per-link clicks / orders / conversion, unavailable states), roster Clicks column and the admin Link clicks view.
+- `tests/ui/affiliate-link-trends-ui.test.ts`: T37 helpers and shape checks (exact counts, the 20-click conversion rule, "Tracking started"), the
+  trend chart, the month over month tiles, both blocks on the dashboard card and the admin view (combined chart and tiles, the
+  "Month over month" table view and sort, the open row's relayed `?view=trend&affiliate=` fetch, older-Health payloads).
 - `tests/cart-routes.test.mjs`: pre-apply through the existing path, once, identical to typing; customer override; bundle parity;
   silent drop; malformed cookie; Shopify failure (node:test, CI step "Storefront cart routes").
 - `tests/affiliates/affiliate-link-attribution.test.ts`: order carries the code once; real-Postgres credit exactly once (CI).

@@ -1,0 +1,171 @@
+/**
+ * Share-link trends and month over month figures on the IQON Daily portal
+ * (T37, owner ask 2026-12-16). IQON Health computes everything (its
+ * lib/affiliates/link-trends.ts and link-trends-payload.ts) and this portal
+ * only reads the preformatted payload through the signed relay, so both
+ * portals show the same words and never redo the math client side. What lives
+ * here: the payload types and their shape checks, the shared labels and the
+ * same honesty rules as Health (every link metric starts from zero at the
+ * tracking start, exact counts, a conversion rate only from 20 clicks and
+ * never above 100%). Pure: browser, Edge and Node safe.
+ */
+
+import { CONVERSION_MIN_CLICKS, formatCount, LINK_TRACKING_START_DAY } from "@/lib/affiliate-link-clicks";
+
+/*
+ * The zero-start rules live in lib/affiliate-link-clicks.ts (T39, same values
+ * as IQON Health): the day link tracking restarted from zero, the 20-click
+ * conversion rule and the exact count formatter. Re-exported for one source.
+ */
+export { CONVERSION_MIN_CLICKS, CONVERSION_NOT_ENOUGH, formatCount, LINK_TRACKING_START_DAY, MEASURE_UNAVAILABLE } from "@/lib/affiliate-link-clicks";
+/** "1 click" / "12 clicks": the unit agrees with the exact count. */
+export const clicksText = (n: number): string => `${formatCount(n)} ${n === 1 ? "click" : "clicks"}`;
+/** "1 order with code" / "3 orders with code": code orders are never presented as link conversions. */
+export const ordersText = (n: number): string => `${formatCount(n)} ${n === 1 ? "order" : "orders"} with code`;
+
+/** Orders per click as a percentage (0..100) only when it is a real rate: at least CONVERSION_MIN_CLICKS clicks and no more orders than clicks. */
+export function conversionRate(clicks: number, orders: number): number | null {
+  if (!(clicks >= CONVERSION_MIN_CLICKS) || !(orders >= 0) || orders > clicks) return null;
+  return Math.min(100, (orders / clicks) * 100);
+}
+
+/** "9.1%" for a rate, or null (the caller shows CONVERSION_NOT_ENOUGH). */
+export function conversionText(clicks: number, orders: number): string | null {
+  const rate = conversionRate(clicks, orders);
+  return rate === null ? null : `${rate.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
+}
+
+export type TrendRange = 7 | 30 | 90;
+export const TREND_RANGES: readonly { days: TrendRange; label: string }[] = [
+  { days: 7, label: "7 days" },
+  { days: 30, label: "30 days" },
+  { days: 90, label: "90 days" },
+];
+export const DEFAULT_TREND_RANGE: TrendRange = 30;
+
+/** "Dec 16, 2026" for a YYYY-MM-DD day (calendar date, no time zone shift). */
+export function formatDay(day: string, options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric", year: "numeric" }): string {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
+}
+
+export const trackingStartedText = (startDay: string = LINK_TRACKING_START_DAY): string => `Tracking started ${formatDay(startDay)}`;
+
+/** One day of the trend as Health sends it: exact clicks, orders with code and the conversion (null below 20 clicks or when orders exceed clicks). */
+export interface TrendPoint {
+  day: string;
+  clicks: number;
+  orders: number;
+  conversion: number | null;
+}
+
+/** The chart's slice of the relayed payload (`trend`). */
+export interface TrendSeries {
+  days: string[];
+  trackingStarted: string;
+  ordersAvailable: boolean;
+  health: TrendPoint[];
+  daily: TrendPoint[] | null;
+  combined: TrendPoint[];
+}
+
+/** Whole-range totals for the chart's summary line: exact counts and the range's conversion (or null: not enough clicks). */
+export function rangeSummary(points: readonly TrendPoint[]): { clicks: number; orders: number; conversion: string | null } {
+  let clicks = 0;
+  let orders = 0;
+  for (const p of points) {
+    clicks += p.clicks;
+    orders += p.orders;
+  }
+  return { clicks, orders, conversion: conversionText(clicks, orders) };
+}
+
+export type MomMeasure = "clicks" | "orders" | "conversion" | "sales" | "commission";
+export const MOM_MEASURES: readonly { key: MomMeasure; label: string }[] = [
+  { key: "clicks", label: "Clicks" },
+  { key: "orders", label: "Orders with code" },
+  { key: "conversion", label: "Conversion" },
+  { key: "sales", label: "Sales" },
+  { key: "commission", label: "Commission earned" },
+];
+const MEASURE_KEYS: readonly string[] = MOM_MEASURES.map((m) => m.key);
+
+export type MomChange =
+  | { kind: "change"; percent: number; previousText: string }
+  | { kind: "tracking-started"; text: string }
+  | { kind: "none-last-month"; text: string }
+  | { kind: "no-clicks"; text: string }
+  | { kind: "no-rate"; text: string }
+  | { kind: "unavailable"; text: string };
+
+export interface MomReading {
+  measure: MomMeasure;
+  label: string;
+  /** Month to date, preformatted by Health (count, "9.1%", money), null when unavailable. */
+  value: string | null;
+  sortValue: number | null;
+  change: MomChange;
+}
+
+/** The tiles' slice of the relayed payload (`mom`). */
+export interface MomSeries {
+  caption: string;
+  comparable: boolean;
+  combined: MomReading[];
+  health: MomReading[];
+  daily: MomReading[] | null;
+}
+
+/** "Up 12.5%" / "Down 3.0%" / "No change" (sentence case, no symbols the UI does not draw). */
+export function changeText(percent: number): string {
+  if (percent === 0) return "No change";
+  const abs = Math.abs(percent).toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  return `${percent > 0 ? "Up" : "Down"} ${abs}%`;
+}
+
+/* Shape checks for the relayed payload: a field that does not have the expected shape reads as not available, never as zeros. */
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+export const isTrendPoint = (v: unknown): v is TrendPoint =>
+  isRecord(v) && isDay(v.day) && isFiniteNumber(v.clicks) && isFiniteNumber(v.orders) && (v.conversion === null || isFiniteNumber(v.conversion));
+const isTrendPoints = (v: unknown): v is TrendPoint[] => Array.isArray(v) && v.every(isTrendPoint);
+
+/** The `trend` field: the series, null when Health said it is unavailable or the shape is wrong, undefined when the field is absent (older Health). */
+export function asTrendSeries(v: unknown): TrendSeries | null | undefined {
+  if (v === undefined) return undefined;
+  if (!isRecord(v)) return null;
+  if (!Array.isArray(v.days) || !v.days.every(isDay) || !isDay(v.trackingStarted) || typeof v.ordersAvailable !== "boolean") return null;
+  if (!isTrendPoints(v.health) || !isTrendPoints(v.combined) || !(v.daily === null || isTrendPoints(v.daily))) return null;
+  return { days: v.days, trackingStarted: v.trackingStarted, ordersAvailable: v.ordersAvailable, health: v.health, daily: v.daily, combined: v.combined };
+}
+
+export const isMomChange = (v: unknown): v is MomChange =>
+  isRecord(v) &&
+  (v.kind === "change"
+    ? isFiniteNumber(v.percent) && typeof v.previousText === "string"
+    : ["tracking-started", "none-last-month", "no-clicks", "no-rate", "unavailable"].includes(String(v.kind)) && typeof v.text === "string");
+
+export const isMomReading = (v: unknown): v is MomReading =>
+  isRecord(v) &&
+  MEASURE_KEYS.includes(String(v.measure)) &&
+  typeof v.label === "string" &&
+  (v.value === null || typeof v.value === "string") &&
+  (v.sortValue === null || isFiniteNumber(v.sortValue)) &&
+  isMomChange(v.change);
+
+/** A row's five readings (admin payload `mom`), null when absent or malformed. */
+export function asMomReadings(v: unknown): MomReading[] | null {
+  return Array.isArray(v) && v.every(isMomReading) ? v : null;
+}
+
+/** The `mom` field: the tiles, null when unavailable or malformed, undefined when absent (older Health). */
+export function asMomSeries(v: unknown): MomSeries | null | undefined {
+  if (v === undefined) return undefined;
+  if (!isRecord(v) || typeof v.caption !== "string" || typeof v.comparable !== "boolean") return null;
+  const combined = asMomReadings(v.combined);
+  const health = asMomReadings(v.health);
+  const daily = v.daily === null ? null : asMomReadings(v.daily);
+  if (!combined || !health || (v.daily !== null && !daily)) return null;
+  return { caption: v.caption, comparable: v.comparable, combined, health, daily };
+}
