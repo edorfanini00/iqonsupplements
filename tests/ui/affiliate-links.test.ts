@@ -6,6 +6,8 @@ import {
   AFFILIATE_CODE_COOKIE, AFFILIATE_CODE_MAX_AGE, affiliateCodeApplied, affiliateLinkUrl, codesWithAffiliate,
   evaluateAffiliateDiscount, normalizeAffiliateCode, safeReturnPath,
 } from "../../lib/affiliate-links";
+// The per-IP click limiter is Postgres-backed; stub it so these tests stay free of a database.
+vi.mock("../../lib/affiliates/rate-limit", () => ({ enforceRateLimit: vi.fn(async () => ({ allowed: true, remaining: 1 })) }));
 import { AFFILIATE_DISCOUNT_QUERY, captureAffiliateLink, lookupAffiliateCode } from "../../lib/affiliate-links.server";
 import { GET as shareLink } from "../../app/r/[code]/route";
 import { config as proxyConfig, proxy } from "../../proxy";

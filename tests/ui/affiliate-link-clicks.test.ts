@@ -3,10 +3,29 @@
 import { createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { captureAffiliateLink } from "../../lib/affiliate-links.server";
-import { isCountableClick, isRepeatClick, LINK_CLICK_SEEN_COOKIE, readCookie } from "../../lib/affiliate-link-clicks";
-import { reportLinkClick, signClickRelay, LINK_CLICK_REPORT_TIMEOUT_MS } from "../../lib/affiliate-link-clicks.server";
 import type { AffiliateCodeCheck } from "../../lib/affiliate-links";
+
+// The shared limiter is Postgres-backed; here it is a controllable stub (no database).
+const limiter = vi.hoisted(() => ({
+  limited: false,
+  error: null as Error | null,
+  hang: false,
+  calls: [] as Array<{ ip: string | null; key: string; limit: number; windowMs: number }>,
+}));
+vi.mock("../../lib/affiliates/rate-limit", () => ({
+  enforceRateLimit: vi.fn(async (request: Request, key: string, limit: number, windowMs: number) => {
+    limiter.calls.push({ ip: request.headers.get("x-vercel-forwarded-for"), key, limit, windowMs });
+    if (limiter.error) throw limiter.error;
+    if (limiter.hang) return new Promise(() => {});
+    return limiter.limited ? { allowed: false, remaining: 0, retryAfterSec: 60 } : { allowed: true, remaining: 1 };
+  }),
+}));
+const { captureAffiliateLink } = await import("../../lib/affiliate-links.server");
+const { isCountableClick, isRepeatClick, LINK_CLICK_SEEN_COOKIE, readCookie } = await import("../../lib/affiliate-link-clicks");
+const {
+  clickCountAllowed, reportLinkClick, reportLinkClickWithinBudget, signClickRelay,
+  LINK_CLICK_IP_LIMIT, LINK_CLICK_IP_WINDOW_MS, LINK_CLICK_LIMITER_BUDGET_MS, LINK_CLICK_RATE_KEY, LINK_CLICK_REPORT_TIMEOUT_MS, LINK_CLICK_WRITE_BUDGET_MS,
+} = await import("../../lib/affiliate-link-clicks.server");
 
 const ORIGIN = "https://www.iqondaily.com";
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 312.0";
@@ -20,14 +39,22 @@ const checks: Record<string, AffiliateCodeCheck> = {
   DOWN10: { valid: false, reason: "unavailable" },
 };
 const lookup = async (raw: unknown) => checks[String(raw).toUpperCase()] ?? { valid: false as const, reason: "unknown" as const };
-const land = async (code: string, headers: Record<string, string> = BROWSER, source: "r" | "query" = "r", method = "GET") => {
+const land = async (code: string, headers: Record<string, string> = BROWSER, source: "r" | "query" = "r", method = "GET", report?: (c: string, s: string) => unknown) => {
   const reported: [string, string][] = [];
   const response = await captureAffiliateLink(new Request(`${ORIGIN}/r/${code}`, { method, headers }), code, null, lookup, {
     source,
-    report: (c, s) => reported.push([c, s]),
+    report: (c, s) => { reported.push([c, s]); return report?.(c, s); },
   });
   return { response, reported, cookies: response.headers.getSetCookie() };
 };
+const seenOf = (cookies: string[]) => cookies.find((c) => c.startsWith(`${LINK_CLICK_SEEN_COOKIE}=`));
+
+afterEach(() => {
+  limiter.limited = false;
+  limiter.error = null;
+  limiter.hang = false;
+  limiter.calls = [];
+});
 
 describe("which landings count", () => {
   it("a person's GET for an active affiliate code is reported once with its source, and the 30-minute cookie is set", async () => {
@@ -97,6 +124,106 @@ describe("which landings count", () => {
     expect(isRepeatClick("gracie10", "GRACIE10")).toBe(true);
     expect(readCookie("a=1; iqon_aff_seen=GRACIE10; b=2", LINK_CLICK_SEEN_COOKIE)).toBe("GRACIE10");
     expect(readCookie(null, LINK_CLICK_SEEN_COOKIE)).toBeUndefined();
+  });
+});
+
+describe("per-IP click cap (T36, review T31 #3)", () => {
+  const FLOOD = { ...BROWSER, "x-vercel-forwarded-for": "203.0.113.9" };
+
+  it("asks the shared limiter once per countable click, keyed for the share route, with the cap and window", async () => {
+    const { reported } = await land("gracie10", FLOOD);
+    expect(reported).toEqual([["GRACIE10", "r"]]);
+    expect(limiter.calls).toEqual([{ ip: "203.0.113.9", key: LINK_CLICK_RATE_KEY, limit: LINK_CLICK_IP_LIMIT, windowMs: LINK_CLICK_IP_WINDOW_MS }]);
+    expect(LINK_CLICK_IP_LIMIT).toBeGreaterThanOrEqual(30); // a person never comes near it
+  });
+
+  it("over the limit: the shopper still lands with the code cookie, nothing is reported and no repeat cookie is set", async () => {
+    limiter.limited = true;
+    for (const source of ["r", "query"] as const) {
+      const { response, reported, cookies } = await land("gracie10", FLOOD, source);
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe(`${ORIGIN}/`);
+      expect(cookies.some((c) => c.startsWith("iqon_affiliate_code=GRACIE10;"))).toBe(true);
+      expect(reported).toEqual([]);
+      expect(seenOf(cookies)).toBeUndefined();
+    }
+    // Back under the limit, reporting resumes.
+    limiter.limited = false;
+    expect((await land("gracie10", FLOOD)).reported).toEqual([["GRACIE10", "r"]]);
+  });
+
+  it("the limiter is not consulted for HEAD, bots, non-document loads, repeats or malformed codes (no slot spent on them)", async () => {
+    await land("gracie10", FLOOD, "r", "HEAD");
+    await land("gracie10", { ...FLOOD, "user-agent": "facebookexternalhit/1.1" });
+    await land("gracie10", { ...FLOOD, "sec-fetch-dest": "image" });
+    await land("gracie10", { ...FLOOD, cookie: "iqon_aff_seen=GRACIE10" });
+    await land("bad code", FLOOD);
+    expect(limiter.calls).toEqual([]);
+  });
+
+  it("fails open: a limiter that throws still lets the click be reported", async () => {
+    limiter.error = new Error("limiter store unavailable");
+    const { response, reported, cookies } = await land("gracie10", FLOOD);
+    expect(response.status).toBe(302);
+    expect(reported).toEqual([["GRACIE10", "r"]]);
+    expect(seenOf(cookies)).toMatch(/^iqon_aff_seen=GRACIE10;/);
+    expect(await clickCountAllowed(new Request(`${ORIGIN}/r/x`, { headers: FLOOD }), async () => { throw new Error("boom"); })).toBe(true);
+  });
+
+  it("fails open: a limiter that does not answer within its budget still lets the click count, and the landing is not held", async () => {
+    expect(LINK_CLICK_LIMITER_BUDGET_MS).toBeLessThan(LINK_CLICK_WRITE_BUDGET_MS);
+    limiter.hang = true;
+    vi.useFakeTimers();
+    try {
+      let done = false;
+      const pending = land("gracie10", FLOOD).then((r) => { done = true; return r; });
+      await vi.advanceTimersByTimeAsync(LINK_CLICK_LIMITER_BUDGET_MS - 1);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      const { response, reported } = await pending;
+      expect(response.status).toBe(302);
+      expect(reported).toEqual([["GRACIE10", "r"]]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("repeat cookie only for an accepted click (T36, review T31 #5)", () => {
+  it("a report Health rejected or that failed sets no repeat cookie; the landing and code cookie are unchanged", async () => {
+    for (const outcome of [false, Promise.resolve(false), Promise.reject(new Error("relay down"))]) {
+      const { response, reported, cookies } = await land("gracie10", BROWSER, "r", "GET", () => outcome);
+      expect(response.status).toBe(302);
+      expect(reported).toEqual([["GRACIE10", "r"]]);
+      expect(cookies.some((c) => c.startsWith("iqon_affiliate_code=GRACIE10;"))).toBe(true);
+      expect(seenOf(cookies)).toBeUndefined();
+    }
+    // Accepted (true, or a reporter that answers nothing) sets it.
+    expect(seenOf((await land("gracie10", BROWSER, "r", "GET", () => Promise.resolve(true))).cookies)).toMatch(/^iqon_aff_seen=GRACIE10;/);
+    expect(seenOf((await land("gracie10", BROWSER, "r", "GET", () => undefined)).cookies)).toMatch(/^iqon_aff_seen=GRACIE10;/);
+  });
+
+  it("the default reporter answers false at the write budget when Health is slow, and the POST keeps running", async () => {
+    const env = { SHARED_AFFILIATE_HEALTH_ORIGIN: "https://health.test", SHARED_AFFILIATE_PORTAL_ORIGIN: ORIGIN, SHARED_AFFILIATE_RELAY_SECRET: "s".repeat(32) };
+    let release!: (r: Response) => void;
+    const fetcher = vi.fn(() => new Promise<Response>((resolve) => { release = resolve; }));
+    vi.useFakeTimers();
+    try {
+      let answer: boolean | undefined;
+      const pending = reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: fetcher as never }).then((a) => { answer = a; return a; });
+      await vi.advanceTimersByTimeAsync(LINK_CLICK_WRITE_BUDGET_MS - 1);
+      expect(answer).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toBe(false);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      release(new Response(null, { status: 202 })); // the late answer is swallowed
+      await vi.advanceTimersByTimeAsync(LINK_CLICK_REPORT_TIMEOUT_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+    // A prompt 202 is accepted; a prompt non-202 is not.
+    expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: (async () => new Response(null, { status: 202 })) as never })).toBe(true);
+    expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: (async () => new Response(null, { status: 503 })) as never })).toBe(false);
   });
 });
 
