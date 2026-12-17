@@ -103,8 +103,8 @@ describe("which landings count", () => {
     expect(response.headers.get("location")).toBe(`${ORIGIN}/collections/all`);
   });
   it("display helpers match IQON Health's rules (T39): tracking start copy, conversion floor 20 and cap 100%, exact counts, 1 click", () => {
-    expect(LINK_TRACKING_START_DAY).toBe("2026-12-17");
-    expect(LINK_TRACKING_START_LABEL).toBe("Since Dec 17, 2026");
+    expect(LINK_TRACKING_START_DAY).toBe("2026-12-16");
+    expect(LINK_TRACKING_START_LABEL).toBe("Since Dec 16, 2026");
     expect(conversionPercent(2, 64)).toBeNull(); // the live 3,200% shape
     expect(conversionLabel(2, 64)).toBe("Not enough clicks yet");
     expect(conversionPercent(19, 1)).toBeNull();

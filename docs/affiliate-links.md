@@ -84,9 +84,9 @@ read in memory to skip bots. Health stores one counter per affiliate, New York d
 clicks and orders across both links, then one card per link with the same anatomy (label "Peptides" or "Supplements &
 Skincare", domain as muted text, truncating link field with Copy / Copied, that link's clicks and orders for the period and
 one conversion line), read through the relayed `GET /api/affiliates/link-clicks`. Any number that cannot be read says
-"Not available". Link tracking started from zero on Dec 17, 2026 (New York; `LINK_TRACKING_START_DAY` in
+"Not available". Link tracking started from zero on Dec 16, 2026 (New York; `LINK_TRACKING_START_DAY` in
 `lib/affiliate-link-clicks.ts`, the same constant as IQON Health's `LINK_TRACKING_START`): IQON Health counts only clicks
-and code orders on or after it, "All time" means since then and the copy says "Since Dec 17, 2026". Orders are "Orders with
+and code orders on or after it, "All time" means since then and the copy says "Since Dec 16, 2026". Orders are "Orders with
 your code" (orders carry no share link attribution). Conversion (`conversionLabel`) shows only from 20 clicks and never
 above 100%, otherwise "Not enough clicks yet"; counts are exact (`formatCount`) and a count of 1 reads "Click". The admin roster's Clicks column shows the all-time total only, linked to that affiliate's row in the
 admin Link clicks view (`/affiliates/admin/link-clicks`, sidebar item next to Affiliates; steer 3): totals for the period,
