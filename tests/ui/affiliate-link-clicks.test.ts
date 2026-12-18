@@ -631,7 +631,7 @@ describe("click reports never fail silently (T56 review M3) and survive a Health
     // Both attempts share the one 3 s timeout signal: the resend never stretches the report past it.
     expect(calls[1].init.signal).toBe(calls[0].init.signal);
     expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toBe("[affiliate-link-clicks] /api/integrations/body/link-clicks refused the visitor field (400), resending GRACIE10 without it");
+    expect(String(warn.mock.calls[0][0])).toBe("[affiliate-link-clicks] /api/integrations/body/link-clicks answered 400 to a report with the visitor field (an older Health refuses it), resending GRACIE10 once without it");
     expect(error).not.toHaveBeenCalled();
   });
 

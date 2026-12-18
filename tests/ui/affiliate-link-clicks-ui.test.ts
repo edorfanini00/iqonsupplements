@@ -285,6 +285,23 @@ it("admin Link clicks view: totals, one row per affiliate (sorted, searchable, z
   expect(total("conversion")).toBe("10.5%");
 });
 
+it("admin Link clicks view (T56, same as IQON Health): an affiliate with code orders but no clicks sorts by orders like anyone else; with nothing in the column it stays last", async () => {
+  const withCodeOnly = {
+    ...adminPayload,
+    affiliates: [...adminPayload.affiliates, adminEntry("aff-4", "Ola Orders", "OLA15", null, [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 40, 40])],
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(withCodeOnly)));
+  render(React.createElement(AdminLinkClicksPage));
+  await screen.findByTestId("admin-link-clicks-rows");
+  // Default sort (clicks): both zero-click affiliates sit at the bottom, by name.
+  expect(rowNames()).toEqual(["Maya Rivera", "Gracie Test", "Ola Orders", "Zed Zero"]);
+  fireEvent.click(within(screen.getByRole("columnheader", { name: "Orders" })).getByRole("button"));
+  expect(screen.getByRole("columnheader", { name: "Orders" }).getAttribute("aria-sort")).toBe("descending");
+  expect(rowNames()).toEqual(["Ola Orders", "Maya Rivera", "Gracie Test", "Zed Zero"]);
+  fireEvent.click(within(screen.getByRole("columnheader", { name: "Orders" })).getByRole("button"));
+  expect(rowNames()).toEqual(["Gracie Test", "Maya Rivera", "Ola Orders", "Zed Zero"]);
+});
+
 it("admin Link clicks view: the search param arriving after the first render (client-side navigation from the roster) highlights, scrolls and jumps to the row's page", async () => {
   const scroll = vi.fn();
   Element.prototype.scrollIntoView = scroll;

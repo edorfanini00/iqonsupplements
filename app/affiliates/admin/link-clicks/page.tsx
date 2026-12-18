@@ -139,7 +139,7 @@ type Sort = { key: SortKey; dir: "asc" | "desc" };
 
 /**
  * Search by name or either code, sort by the chosen column. By period: affiliates without a click in this period
- * always sit at the bottom, by name. Month over month: sorted by the change, affiliates with nothing to compare
+ * and nothing in the sorted column sit at the bottom, by name (orders count without a click, T56). Month over month: sorted by the change, affiliates with nothing to compare
  * (tracking started, none last month, not available) last, by name, whichever direction.
  */
 function sortRows(rows: Row[], search: string, sort: Sort): Row[] {
@@ -164,9 +164,13 @@ function sortRows(rows: Row[], search: string, sort: Sort): Row[] {
     const diff = sort.dir === "desc" ? b - a : a - b;
     return diff || x.name.localeCompare(y.name);
   };
-  const withClicks = matched.filter((r) => r.totalClicks === null || r.totalClicks > 0).sort(compare);
-  const noClicks = matched.filter((r) => r.totalClicks === 0).sort((x, y) => x.name.localeCompare(y.name));
-  return [...withClicks, ...noClicks];
+  // T56 (same rule as IQON Health): code orders count without a click, so an
+  // affiliate with no clicks but orders sorts by them like anyone else; only a
+  // row with no clicks and nothing in the sorted column drops to the bottom.
+  const idle = (r: Row) => r.totalClicks === 0 && !r[key];
+  const active = matched.filter((r) => !idle(r)).sort(compare);
+  const rest = matched.filter(idle).sort((x, y) => x.name.localeCompare(y.name));
+  return [...active, ...rest];
 }
 
 export default function AdminLinkClicksPage() {

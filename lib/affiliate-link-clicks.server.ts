@@ -108,7 +108,10 @@ type RelayConfig = ReturnType<typeof sharedRelayConfig>;
 /** One POST's outcome: Health's status and parsed answer (null when not JSON), or the error that stopped it. */
 type Attempt = { status: number; answer: Record<string, unknown> | null } | { error: unknown };
 
-/** The code as it may appear in a log line (an affiliate code is not a secret; IQON Health logs it too). */
+/**
+ * The code as it may appear in a log line. An affiliate code is not a secret and here it is our own validated value;
+ * IQON Health logs it on its click lines but leaves it out of its refusal lines, where the body is not trusted yet.
+ */
 const logCode = (code: unknown): string => String(code ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "(none)";
 
 /** "TimeoutError: The operation was aborted due to timeout", with the secret and any visitor hash cut out. */
@@ -176,7 +179,7 @@ async function postSignedReport(
   const signal = AbortSignal.timeout(LINK_CLICK_REPORT_TIMEOUT_MS);
   let attempt = await sendSignedReport(config, path, payload, options, signal);
   if (options.resendWithoutVisitor && "status" in attempt && attempt.status === 400 && "visitor" in payload) {
-    console.warn(`${LOG_PREFIX} ${path} refused the visitor field (400), resending ${code} without it`);
+    console.warn(`${LOG_PREFIX} ${path} answered 400 to a report with the visitor field (an older Health refuses it), resending ${code} once without it`);
     const withoutVisitor = { ...payload };
     delete withoutVisitor.visitor;
     attempt = await sendSignedReport(config, path, withoutVisitor, options, signal);
