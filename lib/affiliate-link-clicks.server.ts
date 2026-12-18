@@ -3,9 +3,11 @@
  * Uses the existing server-to-server relay identity (x-iqon-portal + Origin + shared secret, the same credential the
  * affiliate relay uses) plus an HMAC-SHA256 of the timestamped body with that secret, so Health accepts it only from
  * this storefront and only fresh. The landing waits at most LINK_CLICK_WRITE_BUDGET_MS (600 ms) for Health's answer so
- * the 30-minute repeat cookie is set only for a click Health accepted; past the budget the shopper is redirected without
+ * the one-hour repeat cookie is set only for a click Health accepted; past the budget the shopper is redirected without
  * the repeat cookie (fail open) and the report keeps running after the response (next/server after), never awaited
- * further. Every error swallowed. The body is {code, source}: no IP, user agent or visitor id.
+ * further. Every error swallowed, never silently: each report that fails logs one line. The body is
+ * {code, source, visitor}: `visitor` is a keyed hash of the shopper's IP and user agent (visitorHash below), so Health
+ * can count a cookie-less person once per hour per link (T56). The raw IP and user agent never leave this storefront.
  *
  * Flood guard (T36): one IP may count at most LINK_CLICK_IP_LIMIT clicks per LINK_CLICK_IP_WINDOW_MS through the
  * shared affiliates limiter (lib/affiliates/rate-limit.ts, Postgres-backed so it holds across instances). Over the cap
@@ -65,18 +67,60 @@ export async function clickCountAllowed(request: Request, limiter?: ClickLimiter
   }
 }
 
+/**
+ * Unique clicks (T56): one browser on one network as HMAC-SHA256(relay secret, "iqon-link-visitor-v1\n" + client IP +
+ * "\n" + normalized user agent), hex. Byte-for-byte the same as IQON Health's visitorHash
+ * (iqon-health lib/affiliates/link-click-dedupe.ts); Health keys it again with the code and keeps that key one hour.
+ * Null without the relay secret (nothing is reported then anyway).
+ */
+const VISITOR_LABEL = "iqon-link-visitor-v1";
+
+/** Lowercased, trimmed, inner whitespace collapsed, at most 512 characters (Health's normalizeUserAgent). */
+export function normalizeUserAgent(ua: string | null | undefined): string {
+  return (ua ?? "").trim().replace(/\s+/g, " ").toLowerCase().slice(0, 512);
+}
+
+export function visitorHash(secret: string, ip: string, userAgent: string | null | undefined): string {
+  return createHmac("sha256", secret).update(`${VISITOR_LABEL}\n${ip.trim()}\n${normalizeUserAgent(userAgent)}`).digest("hex");
+}
+
+/**
+ * The visitor hash for this landing. The client IP is read the same way as the shared limiter's getClientIp
+ * (lib/affiliates/rate-limit.ts: Vercel's own x-vercel-forwarded-for, then x-real-ip), repeated here so the proxy
+ * bundle does not load Prisma. Never throws.
+ */
+export function clickVisitorHash(request: Request, env: Env = process.env): string | null {
+  const secret = env.SHARED_AFFILIATE_RELAY_SECRET;
+  if (typeof secret !== "string" || secret.length < 32) return null;
+  const ip = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
+  return visitorHash(secret, ip, request.headers.get("user-agent"));
+}
+
 export function signClickRelay(secret: string, timestamp: string, body: string): string {
   return createHmac("sha256", secret).update(`${timestamp}\n${body}`).digest("hex");
 }
 
-/** One signed POST to Health's relay; resolves true only on `202 {counted:true}`. Never throws, never waits longer than 3 s. */
-async function postSignedReport(path: string, payload: Record<string, unknown>, options: { env?: Env; fetch?: Transport; now?: () => number } = {}): Promise<boolean> {
-  let config: ReturnType<typeof sharedRelayConfig>;
-  try {
-    config = sharedRelayConfig(options.env ?? process.env);
-  } catch {
-    return false; // Relay not configured on this deployment: nothing to report to.
-  }
+/** Prefix of every report log line (clicks and sign ups), so Vercel logs show each report Health did not count. */
+const LOG_PREFIX = "[affiliate-link-clicks]";
+
+type ReportOptions = { env?: Env; fetch?: Transport; now?: () => number };
+type RelayConfig = ReturnType<typeof sharedRelayConfig>;
+/** One POST's outcome: Health's status and parsed answer (null when not JSON), or the error that stopped it. */
+type Attempt = { status: number; answer: Record<string, unknown> | null } | { error: unknown };
+
+/**
+ * The code as it may appear in a log line. An affiliate code is not a secret and here it is our own validated value;
+ * IQON Health logs it on its click lines but leaves it out of its refusal lines, where the body is not trusted yet.
+ */
+const logCode = (code: unknown): string => String(code ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "(none)";
+
+/** "TimeoutError: The operation was aborted due to timeout", with the secret and any visitor hash cut out. */
+function errorText(error: unknown, secret: string): string {
+  const raw = error instanceof Error ? `${error.name}: ${error.message}` : "unknown error";
+  return raw.split(secret).join("[redacted]").replace(/[a-f0-9]{64}/gi, "[redacted]").slice(0, 200);
+}
+
+async function sendSignedReport(config: RelayConfig, path: string, payload: Record<string, unknown>, options: ReportOptions, signal: AbortSignal): Promise<Attempt> {
   try {
     const body = JSON.stringify(payload);
     const timestamp = String(Math.floor((options.now ?? Date.now)() / 1000));
@@ -94,30 +138,82 @@ async function postSignedReport(path: string, payload: Record<string, unknown>, 
       body,
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(LINK_CLICK_REPORT_TIMEOUT_MS),
+      signal,
     });
     if (response.status !== 202) {
       await response.body?.cancel().catch(() => {});
-      return false;
+      return { status: response.status, answer: null };
     }
-    const answer = (await response.json().catch(() => null)) as { counted?: unknown } | null;
-    return answer?.counted === true;
-  } catch {
-    return false;
+    const answer = (await response.json().catch(() => null)) as unknown;
+    return { status: 202, answer: answer && typeof answer === "object" ? (answer as Record<string, unknown>) : null };
+  } catch (error) {
+    return { error };
   }
 }
 
 /**
+ * Signed POSTs to Health's relay; resolves true only on `202 {counted:true}`. Never throws, and every attempt shares one
+ * LINK_CLICK_REPORT_TIMEOUT_MS (3 s) signal, so a resend never stretches the report past 3 s. Never silent: a report
+ * that is neither counted nor an expected 202 (counted:false for an unknown or paused code, a repeat within the hour, or
+ * queued:true which Health finishes itself) logs one line with the path, the status or error and the code; never the
+ * secret, the visitor hash, an IP or a user agent.
+ *
+ * Rollback safety (T56): an IQON Health build older than unique clicks answers 400 "Invalid click" to a body with the
+ * `visitor` key. With `resendWithoutVisitor` such a 400 is resent once, at once, as {code, source} (signed again), so a
+ * Health rollback loses the per-person rule, never the click.
+ */
+async function postSignedReport(
+  path: string,
+  payload: Record<string, unknown>,
+  options: ReportOptions & { noun?: "click" | "sign up"; resendWithoutVisitor?: boolean } = {},
+): Promise<boolean> {
+  const noun = options.noun ?? "click";
+  let config: RelayConfig;
+  try {
+    config = sharedRelayConfig(options.env ?? process.env);
+  } catch {
+    console.warn(`${LOG_PREFIX} relay not configured, ${noun} not reported`);
+    return false;
+  }
+  const code = logCode(payload.code);
+  const signal = AbortSignal.timeout(LINK_CLICK_REPORT_TIMEOUT_MS);
+  let attempt = await sendSignedReport(config, path, payload, options, signal);
+  if (options.resendWithoutVisitor && "status" in attempt && attempt.status === 400 && "visitor" in payload) {
+    console.warn(`${LOG_PREFIX} ${path} answered 400 to a report with the visitor field (an older Health refuses it), resending ${code} once without it`);
+    const withoutVisitor = { ...payload };
+    delete withoutVisitor.visitor;
+    attempt = await sendSignedReport(config, path, withoutVisitor, options, signal);
+  }
+  if ("error" in attempt) {
+    console.error(`${LOG_PREFIX} ${path} failed (${errorText(attempt.error, config.secret)}), ${noun} ${code} not counted`);
+    return false;
+  }
+  if (attempt.status !== 202) {
+    console.error(`${LOG_PREFIX} ${path} answered ${attempt.status}, ${noun} ${code} not counted`);
+    return false;
+  }
+  if (attempt.answer === null) {
+    console.error(`${LOG_PREFIX} ${path} answered 202 without a readable answer, ${noun} ${code} not counted`);
+    return false;
+  }
+  // 202 counted:false is expected (unknown or paused code, a repeat within the hour, queued for Health to finish): no log.
+  return attempt.answer.counted === true;
+}
+
+/**
  * POST the click to Health. Resolves true only when Health answered 202 with counted:true (its own write succeeded);
- * a 202 with counted:false (Health's write failed, or the code is not a confirmed affiliate code) is not a stored
- * click and must not earn the repeat cookie. Never throws, never waits longer than 3 s.
+ * a 202 with counted:false (an unknown or paused code, a repeat within the hour, or queued for Health to finish) is not
+ * a stored click and must not earn the repeat cookie. A 400 to a body with `visitor` is resent once without it (an
+ * older Health build). Never throws, never waits longer than 3 s in total.
  */
 export async function reportLinkClick(
   code: string,
   source: LinkClickSource,
-  options: { env?: Env; fetch?: Transport; now?: () => number } = {},
+  options: ReportOptions & { visitor?: string | null } = {},
 ): Promise<boolean> {
-  return postSignedReport(LINK_CLICK_REPORT_PATH, { code, source }, options);
+  const { visitor, ...rest } = options;
+  const payload = visitor && /^[a-f0-9]{64}$/.test(visitor) ? { code, source, visitor } : { code, source };
+  return postSignedReport(LINK_CLICK_REPORT_PATH, payload, { ...rest, noun: "click", resendWithoutVisitor: true });
 }
 
 /*
@@ -154,10 +250,11 @@ export async function reportLinkSignup(
   try {
     secret = sharedRelayConfig(options.env ?? process.env).secret;
   } catch {
+    console.warn(`${LOG_PREFIX} relay not configured, sign up not reported`);
     return false;
   }
   const emailHmac = email && email.trim() ? signupEmailHmac(secret, email) : null;
-  return postSignedReport(LINK_SIGNUP_REPORT_PATH, { accountKey: signupAccountKey(customerGid), code, emailHmac }, options);
+  return postSignedReport(LINK_SIGNUP_REPORT_PATH, { accountKey: signupAccountKey(customerGid), code, emailHmac }, { ...options, noun: "sign up" });
 }
 
 /**
@@ -186,7 +283,7 @@ export async function reportLinkSignupWithinBudget(
 }
 
 /** Resolves whether Health accepted the click within the budget; anything else (void, true) counts as accepted. */
-export type ClickReporter = (code: string, source: LinkClickSource) => unknown;
+export type ClickReporter = (code: string, source: LinkClickSource, visitor: string | null) => unknown;
 
 /**
  * Default reporter: POSTs to Health and answers within LINK_CLICK_WRITE_BUDGET_MS. A report still in flight at the

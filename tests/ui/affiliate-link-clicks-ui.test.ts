@@ -44,12 +44,12 @@ it("dashboard card: one period switcher drives the summary and one card per link
   expect(measure("link-clicks-health-stats", "clicks")).toBe("31");
   expect(measure("link-clicks-health-stats", "orders")).toBe("4");
   expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 12.9%");
-  // Sign ups (T42): the same helper as the conversion, so 6 on 31 clicks is a rate and 2 on 12 is not yet.
+  // Sign ups (T42): the same helper as the conversion (T56: from the first click), so 6 on 31 and 2 on 12 are both rates.
   expect(measure("link-clicks-summary", "signups")).toBe("8");
   expect(measure("link-clicks-health-stats", "signups")).toBe("6");
   expect(measure("link-clicks-health-stats", "signup-rate")).toBe("Sign up rate 19.4%");
   expect(measure("link-clicks-daily-stats", "signups")).toBe("2");
-  expect(measure("link-clicks-daily-stats", "signup-rate")).toBe("Not enough clicks yet for a sign up rate.");
+  expect(measure("link-clicks-daily-stats", "signup-rate")).toBe("Sign up rate 16.7%");
   expect(measure("link-clicks-daily-stats", "clicks")).toBe("12");
   expect(measure("link-clicks-daily-stats", "orders")).toBe("Not available");
   expect(measure("link-clicks-daily-stats", "conversion")).toBe("Conversion is not available right now.");
@@ -62,8 +62,9 @@ it("dashboard card: one period switcher drives the summary and one card per link
   expect(measure("link-clicks-daily-stats", "clicks")).toBe("1,234");
   pick("Today");
   expect(measure("link-clicks-health-stats", "clicks")).toBe("2");
-  // Under 20 clicks there is no rate (IQON Health rule), the counts stay.
-  expect(measure("link-clicks-health-stats", "conversion")).toBe("Not enough clicks yet for a conversion rate.");
+  // From the first click (IQON Health rule, T56): 2 clicks and no orders is a real 0.0%, 1 sign up on 2 clicks is 50.0%.
+  expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 0.0%");
+  expect(measure("link-clicks-health-stats", "signup-rate")).toBe("Sign up rate 50.0%");
   // One sign up reads "Sign up 1" (no "1 sign ups"), and the summary adds the links.
   expect(measure("link-clicks-health-stats", "signups")).toBe("1");
   expect(screen.getByTestId("link-clicks-health-stats").querySelector('[data-measure="signups"]')?.parentElement?.querySelector("p")?.textContent).toBe("Sign up");
@@ -94,11 +95,12 @@ it("dashboard card: one period switcher drives the summary and one card per link
   expect(await screen.findByText("Copied")).toBeTruthy();
 });
 
-it("dashboard card: under 20 clicks reads 'Not enough clicks yet'; no confirmed Daily code yet -> one link with a pending note; failure -> unavailable, no zeros", async () => {
+it("dashboard card: 0 clicks reads 'No clicks yet' (T56); no confirmed Daily code yet -> one link with a pending note; failure -> unavailable, no zeros", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...payload, daily: { ...payload.daily, clicks: counts(0, 0, 0, 20), orders: counts(0, 0, 0, 2) } })));
   render(React.createElement(LinkClicksCard));
   await screen.findByTestId("link-clicks-daily");
-  expect(measure("link-clicks-daily-stats", "conversion")).toBe("Not enough clicks yet for a conversion rate.");
+  expect(measure("link-clicks-daily-stats", "conversion")).toBe("Conversion: No clicks yet");
+  expect(measure("link-clicks-daily-stats", "signup-rate")).toBe("Sign up rate: No clicks yet");
   expect(measure("link-clicks-summary", "orders")).toBe("4");
   pick("All time");
   expect(measure("link-clicks-daily-stats", "conversion")).toBe("Conversion 10.0%");
@@ -138,29 +140,28 @@ it("admin roster: Clicks column shows the all-time total only, linked to that af
   expect(clickCells[0].textContent).not.toMatch(/Peptides|Supplements/);
 });
 
-it("dashboard card (T39): exact counts since the tracking start; 1 click reads 'Click 1'; 2 clicks and 64 orders is never 3,200%; never above 100%", async () => {
-  // today: the one click case; d7: the live bug shape (2 clicks, 64 code orders); d30: more orders than clicks at the floor; all: a real rate.
+it("dashboard card (T39, T56): exact counts since the tracking start; 1 click reads 'Click 1'; conversion from the first click with no cap (2 clicks and 64 orders is 3,200.0%)", async () => {
+  // today: the one click case; d7: 2 clicks, 64 code orders (codes typed at checkout count too); d30: more orders than clicks; all: a rate under 100%.
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...payload, health: { ...payload.health, clicks: counts(1, 2, 20, 1200), orders: counts(1, 64, 21, 96) }, daily: { ...payload.daily, clicks: counts(0, 0, 0, 0), orders: counts(0, 0, 0, 0) } })));
   render(React.createElement(LinkClicksCard));
   await screen.findByTestId("link-clicks-health");
   const labelOf = (id: string, name: string) => screen.getByTestId(id).querySelector(`[data-measure="${name}"]`)?.parentElement?.querySelector("p")?.textContent;
   pick("Today");
   expect(measure("link-clicks-summary", "clicks")).toBe("1");
-  expect(labelOf("link-clicks-summary", "clicks")).toBe("Click");
+  expect(labelOf("link-clicks-summary", "clicks")).toBe("Unique click");
   expect(measure("link-clicks-summary", "orders")).toBe("1");
   expect(labelOf("link-clicks-summary", "orders")).toBe("Order with your code");
   expect(measure("link-clicks-health-stats", "clicks")).toBe("1");
-  expect(labelOf("link-clicks-health-stats", "clicks")).toBe("Click");
-  expect(labelOf("link-clicks-daily-stats", "clicks")).toBe("Clicks");
-  expect(measure("link-clicks-health-stats", "conversion")).toBe("Not enough clicks yet for a conversion rate.");
+  expect(labelOf("link-clicks-health-stats", "clicks")).toBe("Unique click");
+  expect(labelOf("link-clicks-daily-stats", "clicks")).toBe("Unique clicks");
+  expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 100.0%");
   pick("7 days");
   expect(measure("link-clicks-health-stats", "clicks")).toBe("2");
   expect(measure("link-clicks-health-stats", "orders")).toBe("64");
   expect(labelOf("link-clicks-health-stats", "orders")).toBe("Orders with your code");
-  expect(measure("link-clicks-health-stats", "conversion")).toBe("Not enough clicks yet for a conversion rate.");
-  expect(screen.getByTestId("link-clicks-card").textContent).not.toMatch(/3,200|%/);
+  expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 3,200.0%");
   pick("30 days");
-  expect(measure("link-clicks-health-stats", "conversion")).toBe("Not enough clicks yet for a conversion rate.");
+  expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 105.0%");
   pick("All time");
   expect(measure("link-clicks-health-stats", "clicks")).toBe("1,200");
   expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 8.0%");
@@ -168,11 +169,13 @@ it("dashboard card (T39): exact counts since the tracking start; 1 click reads '
   expect(note).toContain("Since Dec 16, 2026, when link tracking started: all time means since then.");
   expect(note).toContain("Orders are orders placed with that link's code since then.");
   expect(note).toContain("Sign ups are new accounts created after arriving through that link, counted once each.");
-  expect(note).toContain("Conversion and sign up rate show from 20 clicks.");
+  expect(note).toContain("Conversion is orders divided by unique clicks.");
+  expect(note).toContain("A person counts once per hour per link");
+  expect(note).not.toMatch(/20 clicks|Not enough clicks/);
   expect(screen.getByTestId("link-clicks-card").textContent).not.toMatch(/[–—]/);
 });
 
-it("dashboard card (T42): sign ups an older Health never sent or could not read say 'Not available', never 0; the rate is capped at 100%", async () => {
+it("dashboard card (T42): sign ups an older Health never sent or could not read say 'Not available', never 0; the rate has no cap (T56)", async () => {
   // Response.json drops undefined keys: the payload arrives without `signups`, as from an older Health.
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...payload, health: { ...payload.health, signups: undefined }, daily: { ...payload.daily, signups: undefined } })));
   render(React.createElement(LinkClicksCard));
@@ -182,12 +185,12 @@ it("dashboard card (T42): sign ups an older Health never sent or could not read 
   expect(measure("link-clicks-health-stats", "signup-rate")).toBe("Sign up rate is not available right now.");
   expect(measure("link-clicks-health-stats", "conversion")).toBe("Conversion 12.9%");
   cleanup();
-  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...payload, health: { ...payload.health, signups: null }, daily: { ...payload.daily, clicks: counts(0, 0, 0, 20), signups: counts(0, 0, 0, 20) } })));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...payload, health: { ...payload.health, signups: null }, daily: { ...payload.daily, clicks: counts(0, 0, 0, 20), signups: counts(0, 0, 0, 21) } })));
   render(React.createElement(LinkClicksCard));
   await screen.findByTestId("link-clicks-health");
   expect(measure("link-clicks-health-stats", "signups")).toBe("Not available");
   pick("All time");
-  expect(measure("link-clicks-daily-stats", "signup-rate")).toBe("Sign up rate 100.0%");
+  expect(measure("link-clicks-daily-stats", "signup-rate")).toBe("Sign up rate 105.0%");
   expect(measure("link-clicks-summary", "signups")).toBe("Not available");
 });
 
@@ -224,12 +227,12 @@ it("admin Link clicks view: totals, one row per affiliate (sorted, searchable, z
   expect(total("signups")).toBe("50");
   expect(total("signup-rate")).toBe("10.9%");
   expect(rowNames()).toEqual(["Maya Rivera", "Gracie Test", "Zed Zero"]);
-  // Zero clicks in the period: the counts show, the rate reads as not enough clicks (never 0% or "No clicks").
+  // Zero clicks in the period: the counts show, the rates read "No clicks yet" (never 0% or a blank; T56, as on IQON Health).
   const zed = [...screen.getByTestId("admin-link-clicks-rows").querySelectorAll("tr")][2];
   expect(zed.querySelector('[data-measure="totalClicks"]')?.textContent).toBe("0");
-  expect(zed.querySelector('[data-measure="conversion"]')?.textContent).toBe("Not enough clicks yet");
+  expect(zed.querySelector('[data-measure="conversion"]')?.textContent).toBe("No clicks yet");
   expect(zed.querySelector('[data-measure="signups"]')?.textContent).toBe("0");
-  expect(zed.querySelector('[data-measure="signupRate"]')?.textContent).toBe("Not enough clicks yet");
+  expect(zed.querySelector('[data-measure="signupRate"]')?.textContent).toBe("No clicks yet");
   const gracieRow = [...screen.getByTestId("admin-link-clicks-rows").querySelectorAll("tr")][1];
   expect(gracieRow.querySelector('[data-measure="signups"]')?.textContent).toBe("40");
   expect(gracieRow.querySelector('[data-measure="signupRate"]')?.textContent).toBe("19.1%");
@@ -282,6 +285,23 @@ it("admin Link clicks view: totals, one row per affiliate (sorted, searchable, z
   expect(total("conversion")).toBe("10.5%");
 });
 
+it("admin Link clicks view (T56, same as IQON Health): an affiliate with code orders but no clicks sorts by orders like anyone else; with nothing in the column it stays last", async () => {
+  const withCodeOnly = {
+    ...adminPayload,
+    affiliates: [...adminPayload.affiliates, adminEntry("aff-4", "Ola Orders", "OLA15", null, [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 40, 40])],
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json(withCodeOnly)));
+  render(React.createElement(AdminLinkClicksPage));
+  await screen.findByTestId("admin-link-clicks-rows");
+  // Default sort (clicks): both zero-click affiliates sit at the bottom, by name.
+  expect(rowNames()).toEqual(["Maya Rivera", "Gracie Test", "Ola Orders", "Zed Zero"]);
+  fireEvent.click(within(screen.getByRole("columnheader", { name: "Orders" })).getByRole("button"));
+  expect(screen.getByRole("columnheader", { name: "Orders" }).getAttribute("aria-sort")).toBe("descending");
+  expect(rowNames()).toEqual(["Ola Orders", "Maya Rivera", "Gracie Test", "Zed Zero"]);
+  fireEvent.click(within(screen.getByRole("columnheader", { name: "Orders" })).getByRole("button"));
+  expect(rowNames()).toEqual(["Gracie Test", "Maya Rivera", "Ola Orders", "Zed Zero"]);
+});
+
 it("admin Link clicks view: the search param arriving after the first render (client-side navigation from the roster) highlights, scrolls and jumps to the row's page", async () => {
   const scroll = vi.fn();
   Element.prototype.scrollIntoView = scroll;
@@ -310,14 +330,14 @@ it("admin Link clicks view: the search param arriving after the first render (cl
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
-it("admin Link clicks view (T39): totals = sum of rows for every period, exact counts, 'Click' for 1, the 3,200% shape and the 100% cap read 'Not enough clicks yet'", async () => {
+it("admin Link clicks view (T39, T56): totals = sum of rows for every period, exact counts, 'Click' for 1, conversion from the first click with no cap", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async () =>
       Response.json({
         ...adminPayload,
         affiliates: [
-          // today: the live bug shape (2 clicks, 64 code orders); d7: 1 click; d30: 20 clicks 21 orders (cap); all: 20 clicks 20 orders.
+          // today: 2 clicks, 64 code orders (3,200.0%); d7: 1 click, 0 orders (0.0%); d30: 20 clicks 21 orders (105.0%); all: 20 clicks 20 orders.
           adminEntry("aff-1", "Gracie Test", "GRACIE15", "GRACIE10", [2, 1, 20, 20], [0, 0, 0, 0], [64, 0, 21, 20]),
           adminEntry("aff-2", "Maya Rivera", "MAYA20", null, [0, 0, 7, 12345], [0, 0, 6, 0], [0, 0, 1, 1234]),
         ],
@@ -333,25 +353,26 @@ it("admin Link clicks view (T39): totals = sum of rows for every period, exact c
   fireEvent.click(screen.getByRole("button", { name: "Today" }));
   expect(cell("Gracie Test", "totalClicks")).toBe("2");
   expect(cell("Gracie Test", "orders")).toBe("64");
-  expect(cell("Gracie Test", "conversion")).toBe("Not enough clicks yet");
+  expect(cell("Gracie Test", "conversion")).toBe("3,200.0%");
+  expect(cell("Maya Rivera", "conversion")).toBe("No clicks yet");
   expect(total("clicks")).toBe("2");
   expect(total("orders")).toBe("64");
-  expect(total("conversion")).toBe("Not enough clicks yet");
-  // The sentence reads in sentence type (no 28 px numeral wrap at 390 px), the counts keep the numeral style.
-  expect(screen.getByTestId("link-clicks-total-conversion").querySelector("[data-measure]")?.getAttribute("data-sentence")).toBe("true");
+  expect(total("conversion")).toBe("3,200.0%");
+  // A rate past 100% keeps the numeral style like the counts.
+  expect(screen.getByTestId("link-clicks-total-conversion").querySelector("[data-measure]")?.getAttribute("data-sentence")).toBeNull();
   expect(screen.getByTestId("link-clicks-total-clicks").querySelector("[data-measure]")?.getAttribute("data-sentence")).toBeNull();
-  expect(document.body.textContent).not.toMatch(/3,200/);
   expect(screen.getByTestId("admin-link-clicks-cards").textContent).toContain("Orders 64");
   fireEvent.click(screen.getByRole("button", { name: "7 days" }));
   expect(total("clicks")).toBe("1");
-  expect(totalLabel("clicks")).toBe("Click");
+  expect(totalLabel("clicks")).toBe("Unique click");
   expect(total("orders")).toBe("0");
   expect(totalLabel("orders")).toBe("Orders with their codes");
   expect(cell("Gracie Test", "totalClicks")).toBe("1");
-  expect(cell("Gracie Test", "conversion")).toBe("Not enough clicks yet");
+  expect(cell("Gracie Test", "conversion")).toBe("0.0%");
+  expect(total("conversion")).toBe("0.0%");
   fireEvent.click(screen.getByRole("button", { name: "30 days" }));
-  expect(totalLabel("clicks")).toBe("Clicks");
-  expect(cell("Gracie Test", "conversion")).toBe("Not enough clicks yet"); // 21 orders on 20 clicks is not a rate
+  expect(totalLabel("clicks")).toBe("Unique clicks");
+  expect(cell("Gracie Test", "conversion")).toBe("105.0%"); // 21 orders on 20 clicks: codes typed at checkout count too
   expect(cell("Maya Rivera", "totalClicks")).toBe("13");
   expect(total("clicks")).toBe("33");
   expect(total("orders")).toBe("22");
@@ -370,4 +391,14 @@ it("admin Link clicks view (T39): totals = sum of rows for every period, exact c
     expect(sumRows("healthClicks") + sumRows("dailyClicks"), period).toBe(sumRows("totalClicks"));
   }
   expect(document.body.textContent).not.toMatch(/[–—]/);
+  expect(document.body.textContent).toContain("Conversion is orders divided by unique clicks.");
+  expect(document.body.textContent).not.toMatch(/20 clicks|Not enough clicks/);
+  // No clicks at all: "No clicks yet" is set in the sentence style (no 28 px numeral wrap at 390 px).
+  cleanup();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...adminPayload, affiliates: [adminEntry("aff-3", "Zed Zero", "ZED15", null, [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 2])] })));
+  render(React.createElement(AdminLinkClicksPage));
+  await screen.findByTestId("admin-link-clicks-rows");
+  expect(total("conversion")).toBe("No clicks yet");
+  expect(total("signup-rate")).toBe("No clicks yet");
+  expect(screen.getByTestId("link-clicks-total-conversion").querySelector("[data-measure]")?.getAttribute("data-sentence")).toBe("true");
 });

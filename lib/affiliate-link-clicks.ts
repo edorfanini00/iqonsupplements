@@ -1,17 +1,23 @@
 /**
  * Share-link click counting on IQON Daily (docs/affiliate-links.md). Pure helpers, Edge/Node/browser safe: which
- * requests are a person following the link, and the 30-minute repeat cookie. The same rules as IQON Health
+ * requests are a person following the link, and the one-hour repeat cookie. The same rules as IQON Health
  * (iqon-health lib/affiliates/link-clicks.ts), so both links are counted alike. Health's database is the single
  * store; Daily only reports each counted click through the signed relay (lib/affiliate-link-clicks.server.ts).
  *
- * Privacy: a click is a counter increment per affiliate, day, store and capture source. No IP address, user agent or
- * visitor id is sent or stored; the user agent is only read in memory here to skip link-preview bots.
+ * Unique clicks (T56, owner Dec 17): a person counts once per hour per link. A person is this browser's repeat cookie
+ * OR, for a cookie-less in-app browser or private tab, a one-hour keyed hash Health keeps (Daily sends only the hash
+ * of IP and user agent, never the raw values; see visitorHash in lib/affiliate-link-clicks.server.ts).
+ *
+ * Privacy: a click is a counter increment per affiliate, day, store and capture source. No raw IP address or user
+ * agent is sent or stored; the user agent is only read in memory here to skip link-preview bots.
  */
 export type LinkClickSource = "r" | "query";
 
-/** Same browser re-clicking the same code within 30 minutes is one click. */
+/** Same browser re-clicking the same code within one hour is one click. */
 export const LINK_CLICK_SEEN_COOKIE = "iqon_aff_seen";
-export const LINK_CLICK_DEDUPE_SECONDS = 30 * 60;
+export const LINK_CLICK_DEDUPE_SECONDS = 60 * 60;
+/** The plain line under the unique clicks figure, the same words as IQON Health. */
+export const UNIQUE_CLICKS_RULE = "A person counts once per hour per link.";
 export function linkClickSeenCookieOptions(secure: boolean) {
   return { httpOnly: true, secure, sameSite: "lax" as const, path: "/", maxAge: LINK_CLICK_DEDUPE_SECONDS };
 }
@@ -44,7 +50,7 @@ export function isCountableClick(request: ClickRequestLike): boolean {
   return !BOT_USER_AGENT_RE.test(ua);
 }
 
-/** True when this browser already counted a click for this code in the last 30 minutes. */
+/** True when this browser already counted a click for this code in the last hour. */
 export function isRepeatClick(seenCookieValue: string | null | undefined, code: string): boolean {
   return typeof seenCookieValue === "string" && seenCookieValue.toUpperCase() === code.toUpperCase();
 }
@@ -93,38 +99,40 @@ export const isWindowCounts = (v: unknown): v is WindowCounts =>
 export const LINK_TRACKING_START_DAY = "2026-12-16";
 export const LINK_TRACKING_START_LABEL = "Since Dec 16, 2026";
 
-/** A conversion rate is shown only from this many clicks (owner, Dec 16: accurate, never a made-up percentage). */
-export const CONVERSION_MIN_CLICKS = 20;
-export const CONVERSION_NOT_ENOUGH = "Not enough clicks yet";
+/** What a conversion or sign up rate slot shows when the link has no clicks yet (IQON Health's CONVERSION_NO_CLICKS). */
+export const CONVERSION_NO_CLICKS = "No clicks yet";
 export const MEASURE_UNAVAILABLE = "Not available";
+/** The conversion definition both portals show (IQON Health's wording). */
+export const CONVERSION_DEFINITION = "Conversion is orders divided by unique clicks.";
 
 /**
- * Orders per click as "9.1%" (one decimal), the same rule as IQON Health: only from CONVERSION_MIN_CLICKS clicks and
- * never above 100%; null when there are too few clicks or more orders than clicks (code orders are not tied to the link,
- * so the live "2 clicks, 64 orders, 3,200%" reading is not a rate).
+ * Orders with code per unique click as "9.1%" (one decimal), the same rule as IQON Health (owner requirement): shown from
+ * the first click, no minimum and no cap. It can pass 100% ("3,200.0%" for 2 clicks and 64 orders) because orders with
+ * the code also come from people who typed the code at checkout without clicking. Null only with no clicks (or a
+ * measure that is not a count).
  */
 export function conversionPercent(clicks: number, orders: number): string | null {
-  if (!(clicks >= CONVERSION_MIN_CLICKS) || !(orders >= 0) || orders > clicks) return null;
-  const pct = Math.min(100, (orders / clicks) * 100);
+  if (!(clicks > 0) || !(orders >= 0)) return null;
+  const pct = (orders / clicks) * 100;
   return `${pct.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 }
 
-/** What a conversion slot shows: the rate, "Not enough clicks yet", or "Not available" when a measure could not be read. */
+/** What a conversion slot shows: the rate ("0.0%" with clicks and no orders), "No clicks yet", or "Not available" when a measure could not be read. */
 export function conversionLabel(clicks: number | null, orders: number | null): string {
   if (clicks === null || orders === null) return MEASURE_UNAVAILABLE;
-  return conversionPercent(clicks, orders) ?? CONVERSION_NOT_ENOUGH;
+  return conversionPercent(clicks, orders) ?? CONVERSION_NO_CLICKS;
 }
 
 /**
- * Sign ups per click (T42), the same rule as the conversion rate (IQON Health's signupRatePercent): a percentage only
- * from CONVERSION_MIN_CLICKS clicks, never above 100%, null otherwise. A sign up is a new account created after
- * arriving through the link, counted once per account by IQON Health.
+ * Sign ups per unique click (T42), exactly the conversion rule (IQON Health's signupRatePercent reuses its percent
+ * function): from the first click, no minimum, no cap. A sign up is a new account created after arriving through the
+ * link, counted once per account by IQON Health.
  */
 export const signupRatePercent = conversionPercent;
-/** What a sign up rate slot shows: the rate, "Not enough clicks yet", or "Not available" when a measure could not be read. */
+/** What a sign up rate slot shows: the rate, "No clicks yet", or "Not available" when a measure could not be read. */
 export function signupRateLabel(clicks: number | null, signups: number | null): string {
   if (clicks === null || signups === null) return MEASURE_UNAVAILABLE;
-  return signupRatePercent(clicks, signups) ?? CONVERSION_NOT_ENOUGH;
+  return signupRatePercent(clicks, signups) ?? CONVERSION_NO_CLICKS;
 }
 
 /** Exact count with thousands separators, never rounded or abbreviated ("1", "9,999", "12,345"). */

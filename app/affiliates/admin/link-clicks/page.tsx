@@ -32,6 +32,7 @@ import { ClickTrendChart, LinkSelector, type LinkChoice } from "@/components/aff
 import { MomChangeLine, MomTiles } from "@/components/affiliates/shared/MomTiles";
 import { asMomReadings, asMomSeries, asTrendSeries, MEASURE_UNAVAILABLE, MOM_MEASURES, type MomMeasure, type MomReading, type MomSeries, type TrendSeries } from "@/lib/affiliate-link-trends";
 import {
+  CONVERSION_DEFINITION,
   conversionLabel,
   conversionPercent,
   LINK_TRACKING_START_LABEL,
@@ -84,10 +85,10 @@ interface Row {
   dailyClicks: number | null;
   totalClicks: number | null;
   orders: number | null;
-  /** Orders per click (0..1) when a rate is shown (conversionPercent rule), null otherwise; sort key only. */
+  /** Orders per click (0 and up, can pass 1) when a rate is shown (conversionPercent rule), null with no clicks; sort key only. */
   conversion: number | null;
   signups: number | null;
-  /** Sign ups per click (0..1) under the same 20 click rule as conversion, null otherwise; sort key only. */
+  /** Sign ups per click under the same rule as conversion (from the first click, no cap), null otherwise; sort key only. */
   signupRate: number | null;
   mom: MomReading[] | null;
 }
@@ -138,7 +139,7 @@ type Sort = { key: SortKey; dir: "asc" | "desc" };
 
 /**
  * Search by name or either code, sort by the chosen column. By period: affiliates without a click in this period
- * always sit at the bottom, by name. Month over month: sorted by the change, affiliates with nothing to compare
+ * and nothing in the sorted column sit at the bottom, by name (orders count without a click, T56). Month over month: sorted by the change, affiliates with nothing to compare
  * (tracking started, none last month, not available) last, by name, whichever direction.
  */
 function sortRows(rows: Row[], search: string, sort: Sort): Row[] {
@@ -163,9 +164,13 @@ function sortRows(rows: Row[], search: string, sort: Sort): Row[] {
     const diff = sort.dir === "desc" ? b - a : a - b;
     return diff || x.name.localeCompare(y.name);
   };
-  const withClicks = matched.filter((r) => r.totalClicks === null || r.totalClicks > 0).sort(compare);
-  const noClicks = matched.filter((r) => r.totalClicks === 0).sort((x, y) => x.name.localeCompare(y.name));
-  return [...withClicks, ...noClicks];
+  // T56 (same rule as IQON Health): code orders count without a click, so an
+  // affiliate with no clicks but orders sorts by them like anyone else; only a
+  // row with no clicks and nothing in the sorted column drops to the bottom.
+  const idle = (r: Row) => r.totalClicks === 0 && !r[key];
+  const active = matched.filter((r) => !idle(r)).sort(compare);
+  const rest = matched.filter(idle).sort((x, y) => x.name.localeCompare(y.name));
+  return [...active, ...rest];
 }
 
 export default function AdminLinkClicksPage() {
@@ -307,12 +312,12 @@ function AdminLinkClicksView() {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <h2 className="text-sm font-medium leading-5 text-[#20282c]">All affiliates</h2>
-            <p className="mt-1 text-sm leading-5 text-[#64717a]">Both links, New York days. {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Repeat clicks within 30 minutes and link previews are not counted. Sign ups are new accounts created after arriving through a link, counted once each. Conversion and sign up rate show from 20 clicks.</p>
+            <p className="mt-1 text-sm leading-5 text-[#64717a]">Both links, New York days. {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. A person counts once per hour per link; link previews are not counted. Sign ups are new accounts created after arriving through a link, counted once each. {CONVERSION_DEFINITION}</p>
           </div>
           <PeriodSwitcher value={period} onChange={(p) => { setPeriod(p); setPage(0); }} className="lg:shrink-0" />
         </div>
         <div className="mt-6 grid grid-cols-2 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-totals" data-period={period}>
-          <PeriodStat label="Clicks" labelOne="Click" value={data ? totals.clicks : null} measure="clicks" testId="link-clicks-total-clicks" />
+          <PeriodStat label="Unique clicks" labelOne="Unique click" value={data ? totals.clicks : null} measure="clicks" testId="link-clicks-total-clicks" />
           <PeriodStat label="Orders with their codes" labelOne="Order with their codes" value={data ? totals.orders : null} measure="orders" testId="link-clicks-total-orders" />
           <PeriodStat label="Conversion" value={data ? totals.conversion : null} measure="conversion" testId="link-clicks-total-conversion" />
           <PeriodStat label="Sign ups" labelOne="Sign up" value={data ? totals.signups : null} measure="signups" testId="link-clicks-total-signups" />
@@ -573,7 +578,7 @@ function SortTh({
 
 /**
  * A month to date figure in the roster: a numeral in the mono style, a
- * sentence ("Not enough clicks yet") in the sentence style so it stays on one
+ * sentence ("No clicks yet") in the sentence style so it stays on one
  * line in the two-column phone card, "Not available" muted.
  */
 function MomValue({ value, className = "" }: { value: string | null; className?: string }) {
