@@ -307,12 +307,12 @@ function AdminLinkClicksView() {
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
           <div className="min-w-0">
             <h2 className="text-sm font-medium leading-5 text-[#20282c]">All affiliates</h2>
-            <p className="mt-1 text-sm leading-5 text-[#64717a]">Both links, New York days. {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Repeat clicks within 30 minutes and link previews are not counted. Sign ups are new accounts created after arriving through a link, counted once each. Conversion and sign up rate show from 20 clicks.</p>
+            <p className="mt-1 text-sm leading-5 text-[#64717a]">Both links, New York days. {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. A person counts once per hour per link; link previews are not counted. Sign ups are new accounts created after arriving through a link, counted once each. Conversion and sign up rate show from 20 clicks.</p>
           </div>
           <PeriodSwitcher value={period} onChange={(p) => { setPeriod(p); setPage(0); }} className="lg:shrink-0" />
         </div>
         <div className="mt-6 grid grid-cols-2 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-totals" data-period={period}>
-          <PeriodStat label="Clicks" labelOne="Click" value={data ? totals.clicks : null} measure="clicks" testId="link-clicks-total-clicks" />
+          <PeriodStat label="Unique clicks" labelOne="Unique click" value={data ? totals.clicks : null} measure="clicks" testId="link-clicks-total-clicks" />
           <PeriodStat label="Orders with their codes" labelOne="Order with their codes" value={data ? totals.orders : null} measure="orders" testId="link-clicks-total-orders" />
           <PeriodStat label="Conversion" value={data ? totals.conversion : null} measure="conversion" testId="link-clicks-total-conversion" />
           <PeriodStat label="Sign ups" labelOne="Sign up" value={data ? totals.signups : null} measure="signups" testId="link-clicks-total-signups" />

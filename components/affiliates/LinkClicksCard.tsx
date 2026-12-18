@@ -128,7 +128,7 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
       ) : null}
       <div className="mt-6 border-t border-[#20282c]/10 pt-5" data-testid={`${testId}-stats`} data-period={period}>
         <div className="grid grid-cols-3 gap-4">
-          <PeriodStat label="Clicks" labelOne="Click" value={clicks} measure="clicks" />
+          <PeriodStat label="Unique clicks" labelOne="Unique click" value={clicks} measure="clicks" />
           <PeriodStat label="Sign ups" labelOne="Sign up" value={signups} measure="signups" />
           <PeriodStat label="Orders with your code" labelOne="Order with your code" value={orders} measure="orders" />
         </div>
@@ -205,7 +205,7 @@ export function LinkClicksCard() {
       ) : (
         <>
           <div className="mt-6 grid grid-cols-3 gap-4 sm:flex sm:gap-12" data-testid="link-clicks-summary" data-period={period}>
-            <PeriodStat label="Clicks" labelOne="Click" value={totalClicks} measure="clicks" testId="link-clicks-total-clicks" />
+            <PeriodStat label="Unique clicks" labelOne="Unique click" value={totalClicks} measure="clicks" testId="link-clicks-total-clicks" />
             <PeriodStat label="Sign ups" labelOne="Sign up" value={totalSignups} measure="signups" testId="link-clicks-total-signups" />
             <PeriodStat label="Orders with your code" labelOne="Order with your code" value={totalOrders} measure="orders" testId="link-clicks-total-orders" />
           </div>
@@ -219,7 +219,7 @@ export function LinkClicksCard() {
             </p>
           ) : null}
           <p className="mt-4 text-xs leading-4 text-[#64717a]" data-testid="link-clicks-note">
-            {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. Repeat clicks from the same browser within 30 minutes and link previews are not counted. Sign ups are new accounts created after arriving through that link, counted once each. Orders are orders placed with that link&apos;s code since then. Conversion and sign up rate show from 20 clicks.
+            {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. A person counts once per hour per link, also from a private tab or an in-app browser; link previews are not counted. Sign ups are new accounts created after arriving through that link, counted once each. Orders are orders placed with that link&apos;s code since then. Conversion and sign up rate show from 20 clicks.
           </p>
           {data.trend !== undefined ? (
             <div className="mt-8 border-t border-[#20282c]/10 pt-6" data-testid="link-clicks-trend">

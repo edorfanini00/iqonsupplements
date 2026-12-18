@@ -63,9 +63,9 @@ IQON Health's database is the only click store; this storefront only reports. On
   `X-Moz`, `Next-Router-Prefetch`, `RSC`), not a subresource (`Sec-Fetch-Dest` other than `document`), and the user agent
   is not a crawler, link-preview fetcher (iMessage/WhatsApp/Slack/Discord/Telegram/facebookexternalhit, ...), headless
   browser or HTTP library. In-app browsers (Instagram, TikTok, Snapchat, Pinterest, Facebook) count;
-- this browser has not counted the same code in the last 30 minutes (`iqon_aff_seen=<CODE>`, HttpOnly, SameSite=Lax,
-  Secure in production, Max-Age 1800; it holds only the code). The cookie is set only when Health accepted the click
-  within the budget below, so a lost click never silences that browser for 30 minutes;
+- this browser has not counted the same code in the last hour (`iqon_aff_seen=<CODE>`, HttpOnly, SameSite=Lax,
+  Secure in production, Max-Age 3600; it holds only the code). The cookie is set only when Health accepted the click
+  within the budget below, so a lost click never silences that browser for an hour;
 - this IP has counted fewer than 60 clicks in the current 10-minute window (`clickCountAllowed`, on the shared
   Postgres-backed `enforceRateLimit` in `lib/affiliates/rate-limit.ts`, loaded on first use so the proxy bundle does not
   instantiate Prisma at module load; key `share-link-click`; checked alongside the Shopify lookup, so it adds at most
@@ -79,15 +79,28 @@ write 1.5 s, but a shopper landing here must not hang on a slow Health): `lib/af
 (`reportLinkClickWithinBudget`) resolves false at the budget (fail open: the shopper is redirected with the code cookie and
 without the repeat cookie), hands the in-flight POST to `after()` so it finishes after the response (3 second timeout) and
 still counts on Health, and swallows every error.
-Only a `202` with `counted:true` is an accepted click; `counted:false` (Health's write failed or the code is not yet a
-confirmed affiliate code) sets no repeat cookie, so the next click reports again. It POSTs `{"code","source"}` to Health
+Only a `202` with `counted:true` is an accepted click; `counted:false` (Health's write failed, the code is not yet a
+confirmed affiliate code, or `repeat:true`: the same person within the hour) sets no repeat cookie. It POSTs
+`{"code","source","visitor"}` to Health
 `/api/integrations/body/link-clicks` using the existing relay identity (`x-iqon-portal`, `Origin`, shared secret; the same
 `SHARED_AFFILIATE_*` variables as the affiliate relay) plus `x-iqon-click-timestamp` and `x-iqon-click-signature`
 (HMAC-SHA256 of `<unix seconds>\n<body>` with the shared secret; Health rejects anything older than 5 minutes). No new public
 endpoint here, and Health's endpoint accepts nothing without both checks. When the relay variables are absent nothing is sent.
 
-Privacy: no IP address, user agent, cookie or visitor id leaves this storefront or is stored; the user agent is only
-read in memory to skip bots. Health stores one counter per affiliate, New York day, store and source.
+Unique clicks (T56, owner Dec 17: "the same person can only be counted once within an hour"): a person counts once per
+hour per link, on both stores. A person is the repeat cookie above OR a keyed fingerprint, so a cookie-less in-app
+browser, a private tab or three fast taps still count once. This storefront computes
+`visitor = HMAC-SHA256(SHARED_AFFILIATE_RELAY_SECRET, "iqon-link-visitor-v1\n" + client IP + "\n" + normalized user agent)`
+(`clickVisitorHash` in `lib/affiliate-link-clicks.server.ts`; client IP read like the shared limiter, user agent trimmed,
+whitespace collapsed, lowercased, at most 512 characters) and sends only that 64-character hex hash inside the signed
+body. Health keys it again with the store and code, keeps only that key for one hour
+(`affiliate_link_click_keys`) and answers `counted:false, repeat:true` for a repeat. Without the relay secret no visitor
+is sent and only the cookie applies. Deploy order: IQON Health first (it rejects unknown body fields), then this
+storefront.
+
+Privacy: no raw IP address, user agent or cookie leaves this storefront or is stored; only the one-hour keyed hash
+above. The user agent is otherwise only read in memory to skip bots. Health stores one counter per affiliate, New York
+day, store and source.
 
 ## Sign ups from share links (T42)
 

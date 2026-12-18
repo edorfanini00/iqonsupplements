@@ -1,5 +1,5 @@
 // Share-link click counting on IQON Daily (docs/affiliate-links.md): which landings are reported to IQON Health,
-// the 30-minute repeat cookie, and the signed, fire-and-forget report itself. Synthetic codes; no network.
+// the one-hour repeat cookie, the visitor hash (T56 unique clicks), and the signed, fire-and-forget report itself. Synthetic codes; no network.
 import { createHash, createHmac } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
@@ -26,7 +26,7 @@ const {
   LINK_TRACKING_START_DAY, LINK_TRACKING_START_LABEL, readCookie, signupRateLabel, signupRatePercent, sumCounts,
 } = await import("../../lib/affiliate-link-clicks");
 const {
-  clickCountAllowed, reportLinkClick, reportLinkClickWithinBudget, reportLinkSignup, reportLinkSignupWithinBudget, signClickRelay, signupAccountKey, signupEmailHmac,
+  clickCountAllowed, clickVisitorHash, normalizeUserAgent, visitorHash, reportLinkClick, reportLinkClickWithinBudget, reportLinkSignup, reportLinkSignupWithinBudget, signClickRelay, signupAccountKey, signupEmailHmac,
   LINK_SIGNUP_REPORT_PATH, LINK_CLICK_IP_LIMIT, LINK_CLICK_IP_WINDOW_MS, LINK_CLICK_LIMITER_BUDGET_MS, LINK_CLICK_RATE_KEY, LINK_CLICK_REPORT_TIMEOUT_MS, LINK_CLICK_WRITE_BUDGET_MS,
 } = await import("../../lib/affiliate-link-clicks.server");
 
@@ -60,19 +60,19 @@ afterEach(() => {
 });
 
 describe("which landings count", () => {
-  it("a person's GET for an active affiliate code is reported once with its source, and the 30-minute cookie is set", async () => {
+  it("a person's GET for an active affiliate code is reported once with its source, and the one-hour cookie is set", async () => {
     const { response, reported, cookies } = await land("gracie10");
     expect(response.status).toBe(302);
     expect(reported).toEqual([["GRACIE10", "r"]]);
     const seen = cookies.find((c) => c.startsWith(`${LINK_CLICK_SEEN_COOKIE}=`))!;
     expect(seen).toMatch(/^iqon_aff_seen=GRACIE10;/);
-    expect(seen).toMatch(/Max-Age=1800/i);
+    expect(seen).toMatch(/Max-Age=3600/i);
     expect(seen).toMatch(/HttpOnly/i);
     expect(seen).toMatch(/SameSite=lax/i);
     expect(seen).toMatch(/Secure/i);
     expect((await land("gracie10", BROWSER, "query")).reported).toEqual([["GRACIE10", "query"]]);
   });
-  it("the same browser re-clicking the same code within 30 minutes is not reported again; another code is", async () => {
+  it("the same browser re-clicking the same code within the hour is not reported again; another code is", async () => {
     expect((await land("gracie10", { ...BROWSER, cookie: "iqon_aff_seen=GRACIE10" })).reported).toEqual([]);
     expect((await land("maya10", { ...BROWSER, cookie: "iqon_aff_seen=GRACIE10" })).reported).toEqual([["MAYA10", "r"]]);
   });
@@ -457,5 +457,75 @@ describe("relayed read of the counters", () => {
     const route = await import("node:fs").then((fs) => fs.readFileSync("app/r/[code]/route.ts", "utf8"));
     expect(route).toContain('{ source: "r" }');
     expect(new NextRequest(`${ORIGIN}/?code=x`).nextUrl.searchParams.get("code")).toBe("x");
+  });
+});
+
+describe("unique clicks: the visitor hash Health dedupes on (T56, a person counts once per hour per link)", () => {
+  // The same vector is pinned in IQON Health (lib/affiliates/__tests__/link-clicks-route.test.ts), so both stores
+  // compute the identical hash: a change on one side alone turns one of the two suites red.
+  const SECRET = "r".repeat(48);
+  const IP = "203.0.113.7";
+  const UA = "  Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)   Instagram 312.0 ";
+  const VISITOR = "73ef1ce76275ad6a93f8c4bc261afc1991d7848258b015c2caec4ec1af4eca6c";
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is HMAC-SHA256 of the label, IP and normalized user agent with the relay secret, identical to Health's", () => {
+    expect(normalizeUserAgent(UA)).toBe("mozilla/5.0 (iphone; cpu iphone os 17_0 like mac os x) instagram 312.0");
+    expect(visitorHash(SECRET, IP, UA)).toBe(VISITOR);
+    expect(visitorHash(SECRET, ` ${IP} `, UA.toUpperCase())).toBe(VISITOR);
+    expect(visitorHash(SECRET, IP, "Mozilla/5.0 (Linux; Android 14; Pixel 8)")).not.toBe(VISITOR);
+    expect(visitorHash(SECRET, "198.51.100.4", UA)).not.toBe(VISITOR);
+  });
+
+  it("reads the client IP like the shared limiter (Vercel's header first, then x-real-ip); null without the relay secret", () => {
+    const env = { SHARED_AFFILIATE_RELAY_SECRET: SECRET };
+    const req = (h: Record<string, string>) => new Request(`${ORIGIN}/r/GRACIE10`, { headers: { "user-agent": UA, ...h } });
+    expect(clickVisitorHash(req({ "x-vercel-forwarded-for": `${IP}, 10.0.0.1`, "x-real-ip": "198.51.100.4" }), env)).toBe(VISITOR);
+    expect(clickVisitorHash(req({ "x-real-ip": IP }), env)).toBe(VISITOR);
+    expect(clickVisitorHash(req({ "x-vercel-forwarded-for": IP }), {})).toBeNull();
+    expect(clickVisitorHash(req({ "x-vercel-forwarded-for": IP }), { SHARED_AFFILIATE_RELAY_SECRET: "short" })).toBeNull();
+  });
+
+  it("the landing hands the reporter the visitor hash of this person; never the raw IP or user agent", async () => {
+    vi.stubEnv("SHARED_AFFILIATE_RELAY_SECRET", SECRET);
+    const seen: unknown[][] = [];
+    await captureAffiliateLink(new Request(`${ORIGIN}/r/GRACIE10`, { headers: { ...BROWSER, "user-agent": UA, "x-vercel-forwarded-for": IP } }), "GRACIE10", null, lookup, {
+      report: (...args) => { seen.push(args); return true; },
+    });
+    expect(seen).toEqual([["GRACIE10", "r", VISITOR]]);
+    vi.stubEnv("SHARED_AFFILIATE_RELAY_SECRET", "");
+    seen.length = 0;
+    await captureAffiliateLink(new Request(`${ORIGIN}/r/GRACIE10`, { headers: BROWSER }), "GRACIE10", null, lookup, { report: (...args) => { seen.push(args); return true; } });
+    expect(seen).toEqual([["GRACIE10", "r", null]]);
+  });
+
+  it("the signed body carries {code, source, visitor}; a malformed visitor is left out; a repeat (counted:false) is not accepted", async () => {
+    const env = {
+      NODE_ENV: "production",
+      SHARED_AFFILIATE_HEALTH_ORIGIN: "https://www.iqonhealth.com",
+      SHARED_AFFILIATE_PORTAL_ORIGIN: "https://www.iqondaily.com",
+      SHARED_AFFILIATE_RELAY_SECRET: SECRET,
+    };
+    const bodies: string[] = [];
+    const fetcher = (answer: unknown) => async (_url: string | URL, init?: RequestInit) => {
+      bodies.push(String(init!.body));
+      const h = new Headers(init!.headers);
+      expect(h.get("x-iqon-click-signature")).toBe(createHmac("sha256", SECRET).update(`${h.get("x-iqon-click-timestamp")}\n${init!.body}`).digest("hex"));
+      return new Response(JSON.stringify(answer), { status: 202 });
+    };
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: VISITOR, fetch: fetcher({ ok: true, counted: true }) })).toBe(true);
+    expect(bodies[0]).toBe(`{"code":"GRACIE10","source":"r","visitor":"${VISITOR}"}`);
+    for (const part of [IP, "mozilla", "iphone", "instagram"]) expect(bodies[0].toLowerCase()).not.toContain(part);
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: IP, fetch: fetcher({ ok: true, counted: true }) })).toBe(true);
+    expect(bodies[1]).toBe('{"code":"GRACIE10","source":"r"}');
+    expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, visitor: VISITOR, fetch: fetcher({ ok: true, counted: false, repeat: true }) })).toBe(false);
+  });
+
+  it("a repeat Health answers for (same person within the hour) earns no repeat cookie and the landing is unchanged", async () => {
+    const { response, reported, cookies } = await land("gracie10", BROWSER, "r", "GET", () => false);
+    expect(response.status).toBe(302);
+    expect(reported).toEqual([["GRACIE10", "r"]]);
+    expect(seenOf(cookies)).toBeUndefined();
+    expect(cookies.some((c) => c.startsWith("iqon_affiliate_code=GRACIE10;"))).toBe(true);
   });
 });

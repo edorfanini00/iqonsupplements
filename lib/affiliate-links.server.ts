@@ -6,7 +6,7 @@ import {
   type AffiliateCodeCheck, type AffiliateDiscountNode,
 } from "./affiliate-links";
 import { LINK_CLICK_SEEN_COOKIE, isCountableClick, isRepeatClick, linkClickSeenCookieOptions, readCookie, type LinkClickSource } from "./affiliate-link-clicks";
-import { clickCountAllowed, reportLinkClickWithinBudget, type ClickReporter } from "./affiliate-link-clicks.server";
+import { clickCountAllowed, clickVisitorHash, reportLinkClickWithinBudget, type ClickReporter } from "./affiliate-link-clicks.server";
 
 /**
  * Read-only lookup of the exact ownership signals Health writes when it provisions a creator's Daily code:
@@ -41,10 +41,11 @@ export async function lookupAffiliateCode(raw: unknown, admin: AdminReader = sho
  * an unknown, paused or non-affiliate code sets nothing and shows no error. Never indexed, never cached.
  *
  * Click counting: a person's GET navigation (no HEAD, prefetch, subresource or link-preview bot), once per browser
- * and code per 30 minutes and at most LINK_CLICK_IP_LIMIT per IP and window, is reported to IQON Health. Codes
+ * and code per hour and at most LINK_CLICK_IP_LIMIT per IP and window, is reported to IQON Health with the visitor
+ * hash, so Health also counts a cookie-less person once per hour per link (T56). Codes
  * Shopify says are paused, unknown or not an affiliate's are never reported; when Shopify cannot be asked
  * ("unavailable") the click is still reported and Health counts it only for a confirmed code of an active affiliate.
- * The landing waits at most LINK_CLICK_WRITE_BUDGET_MS for Health; the 30-minute repeat cookie is set only when Health
+ * The landing waits at most LINK_CLICK_WRITE_BUDGET_MS for Health; the one-hour repeat cookie is set only when Health
  * accepted the click in time, so a lost click never silences the browser. Over the per-IP cap, or when the report
  * fails, the shopper lands exactly the same; only the count is affected. Never throws for counting reasons.
  */
@@ -72,7 +73,9 @@ export async function captureAffiliateLink(
   if (code && countable && (await allowed)) {
     let accepted = false;
     try {
-      accepted = (await (options.report ?? reportLinkClickWithinBudget)(code, options.source ?? "r")) !== false;
+      const visitor = clickVisitorHash(request);
+      const report: ClickReporter = options.report ?? ((c, s, v) => reportLinkClickWithinBudget(c, s, { visitor: v }));
+      accepted = (await report(code, options.source ?? "r", visitor)) !== false;
     } catch {
       // Counting never breaks the landing.
     }

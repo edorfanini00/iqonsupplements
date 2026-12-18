@@ -1,17 +1,23 @@
 /**
  * Share-link click counting on IQON Daily (docs/affiliate-links.md). Pure helpers, Edge/Node/browser safe: which
- * requests are a person following the link, and the 30-minute repeat cookie. The same rules as IQON Health
+ * requests are a person following the link, and the one-hour repeat cookie. The same rules as IQON Health
  * (iqon-health lib/affiliates/link-clicks.ts), so both links are counted alike. Health's database is the single
  * store; Daily only reports each counted click through the signed relay (lib/affiliate-link-clicks.server.ts).
  *
- * Privacy: a click is a counter increment per affiliate, day, store and capture source. No IP address, user agent or
- * visitor id is sent or stored; the user agent is only read in memory here to skip link-preview bots.
+ * Unique clicks (T56, owner Dec 17): a person counts once per hour per link. A person is this browser's repeat cookie
+ * OR, for a cookie-less in-app browser or private tab, a one-hour keyed hash Health keeps (Daily sends only the hash
+ * of IP and user agent, never the raw values; see visitorHash in lib/affiliate-link-clicks.server.ts).
+ *
+ * Privacy: a click is a counter increment per affiliate, day, store and capture source. No raw IP address or user
+ * agent is sent or stored; the user agent is only read in memory here to skip link-preview bots.
  */
 export type LinkClickSource = "r" | "query";
 
-/** Same browser re-clicking the same code within 30 minutes is one click. */
+/** Same browser re-clicking the same code within one hour is one click. */
 export const LINK_CLICK_SEEN_COOKIE = "iqon_aff_seen";
-export const LINK_CLICK_DEDUPE_SECONDS = 30 * 60;
+export const LINK_CLICK_DEDUPE_SECONDS = 60 * 60;
+/** The plain line under the unique clicks figure, the same words as IQON Health. */
+export const UNIQUE_CLICKS_RULE = "A person counts once per hour per link.";
 export function linkClickSeenCookieOptions(secure: boolean) {
   return { httpOnly: true, secure, sameSite: "lax" as const, path: "/", maxAge: LINK_CLICK_DEDUPE_SECONDS };
 }
@@ -44,7 +50,7 @@ export function isCountableClick(request: ClickRequestLike): boolean {
   return !BOT_USER_AGENT_RE.test(ua);
 }
 
-/** True when this browser already counted a click for this code in the last 30 minutes. */
+/** True when this browser already counted a click for this code in the last hour. */
 export function isRepeatClick(seenCookieValue: string | null | undefined, code: string): boolean {
   return typeof seenCookieValue === "string" && seenCookieValue.toUpperCase() === code.toUpperCase();
 }

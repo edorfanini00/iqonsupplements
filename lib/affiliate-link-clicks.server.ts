@@ -3,9 +3,11 @@
  * Uses the existing server-to-server relay identity (x-iqon-portal + Origin + shared secret, the same credential the
  * affiliate relay uses) plus an HMAC-SHA256 of the timestamped body with that secret, so Health accepts it only from
  * this storefront and only fresh. The landing waits at most LINK_CLICK_WRITE_BUDGET_MS (600 ms) for Health's answer so
- * the 30-minute repeat cookie is set only for a click Health accepted; past the budget the shopper is redirected without
+ * the one-hour repeat cookie is set only for a click Health accepted; past the budget the shopper is redirected without
  * the repeat cookie (fail open) and the report keeps running after the response (next/server after), never awaited
- * further. Every error swallowed. The body is {code, source}: no IP, user agent or visitor id.
+ * further. Every error swallowed. The body is {code, source, visitor}: `visitor` is a keyed hash of the shopper's IP
+ * and user agent (visitorHash below), so Health can count a cookie-less person once per hour per link (T56). The raw
+ * IP and user agent never leave this storefront.
  *
  * Flood guard (T36): one IP may count at most LINK_CLICK_IP_LIMIT clicks per LINK_CLICK_IP_WINDOW_MS through the
  * shared affiliates limiter (lib/affiliates/rate-limit.ts, Postgres-backed so it holds across instances). Over the cap
@@ -65,6 +67,35 @@ export async function clickCountAllowed(request: Request, limiter?: ClickLimiter
   }
 }
 
+/**
+ * Unique clicks (T56): one browser on one network as HMAC-SHA256(relay secret, "iqon-link-visitor-v1\n" + client IP +
+ * "\n" + normalized user agent), hex. Byte-for-byte the same as IQON Health's visitorHash
+ * (iqon-health lib/affiliates/link-click-dedupe.ts); Health keys it again with the code and keeps that key one hour.
+ * Null without the relay secret (nothing is reported then anyway).
+ */
+const VISITOR_LABEL = "iqon-link-visitor-v1";
+
+/** Lowercased, trimmed, inner whitespace collapsed, at most 512 characters (Health's normalizeUserAgent). */
+export function normalizeUserAgent(ua: string | null | undefined): string {
+  return (ua ?? "").trim().replace(/\s+/g, " ").toLowerCase().slice(0, 512);
+}
+
+export function visitorHash(secret: string, ip: string, userAgent: string | null | undefined): string {
+  return createHmac("sha256", secret).update(`${VISITOR_LABEL}\n${ip.trim()}\n${normalizeUserAgent(userAgent)}`).digest("hex");
+}
+
+/**
+ * The visitor hash for this landing. The client IP is read the same way as the shared limiter's getClientIp
+ * (lib/affiliates/rate-limit.ts: Vercel's own x-vercel-forwarded-for, then x-real-ip), repeated here so the proxy
+ * bundle does not load Prisma. Never throws.
+ */
+export function clickVisitorHash(request: Request, env: Env = process.env): string | null {
+  const secret = env.SHARED_AFFILIATE_RELAY_SECRET;
+  if (typeof secret !== "string" || secret.length < 32) return null;
+  const ip = request.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "unknown";
+  return visitorHash(secret, ip, request.headers.get("user-agent"));
+}
+
 export function signClickRelay(secret: string, timestamp: string, body: string): string {
   return createHmac("sha256", secret).update(`${timestamp}\n${body}`).digest("hex");
 }
@@ -115,9 +146,11 @@ async function postSignedReport(path: string, payload: Record<string, unknown>, 
 export async function reportLinkClick(
   code: string,
   source: LinkClickSource,
-  options: { env?: Env; fetch?: Transport; now?: () => number } = {},
+  options: { env?: Env; fetch?: Transport; now?: () => number; visitor?: string | null } = {},
 ): Promise<boolean> {
-  return postSignedReport(LINK_CLICK_REPORT_PATH, { code, source }, options);
+  const { visitor, ...rest } = options;
+  // A repeat within the hour answers 202 {counted:false, repeat:true}: not a stored click, so no repeat cookie.
+  return postSignedReport(LINK_CLICK_REPORT_PATH, visitor && /^[a-f0-9]{64}$/.test(visitor) ? { code, source, visitor } : { code, source }, rest);
 }
 
 /*
@@ -186,7 +219,7 @@ export async function reportLinkSignupWithinBudget(
 }
 
 /** Resolves whether Health accepted the click within the budget; anything else (void, true) counts as accepted. */
-export type ClickReporter = (code: string, source: LinkClickSource) => unknown;
+export type ClickReporter = (code: string, source: LinkClickSource, visitor: string | null) => unknown;
 
 /**
  * Default reporter: POSTs to Health and answers within LINK_CLICK_WRITE_BUDGET_MS. A report still in flight at the

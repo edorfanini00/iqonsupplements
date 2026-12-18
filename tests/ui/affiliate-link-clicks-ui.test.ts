@@ -146,12 +146,12 @@ it("dashboard card (T39): exact counts since the tracking start; 1 click reads '
   const labelOf = (id: string, name: string) => screen.getByTestId(id).querySelector(`[data-measure="${name}"]`)?.parentElement?.querySelector("p")?.textContent;
   pick("Today");
   expect(measure("link-clicks-summary", "clicks")).toBe("1");
-  expect(labelOf("link-clicks-summary", "clicks")).toBe("Click");
+  expect(labelOf("link-clicks-summary", "clicks")).toBe("Unique click");
   expect(measure("link-clicks-summary", "orders")).toBe("1");
   expect(labelOf("link-clicks-summary", "orders")).toBe("Order with your code");
   expect(measure("link-clicks-health-stats", "clicks")).toBe("1");
-  expect(labelOf("link-clicks-health-stats", "clicks")).toBe("Click");
-  expect(labelOf("link-clicks-daily-stats", "clicks")).toBe("Clicks");
+  expect(labelOf("link-clicks-health-stats", "clicks")).toBe("Unique click");
+  expect(labelOf("link-clicks-daily-stats", "clicks")).toBe("Unique clicks");
   expect(measure("link-clicks-health-stats", "conversion")).toBe("Not enough clicks yet for a conversion rate.");
   pick("7 days");
   expect(measure("link-clicks-health-stats", "clicks")).toBe("2");
@@ -344,13 +344,13 @@ it("admin Link clicks view (T39): totals = sum of rows for every period, exact c
   expect(screen.getByTestId("admin-link-clicks-cards").textContent).toContain("Orders 64");
   fireEvent.click(screen.getByRole("button", { name: "7 days" }));
   expect(total("clicks")).toBe("1");
-  expect(totalLabel("clicks")).toBe("Click");
+  expect(totalLabel("clicks")).toBe("Unique click");
   expect(total("orders")).toBe("0");
   expect(totalLabel("orders")).toBe("Orders with their codes");
   expect(cell("Gracie Test", "totalClicks")).toBe("1");
   expect(cell("Gracie Test", "conversion")).toBe("Not enough clicks yet");
   fireEvent.click(screen.getByRole("button", { name: "30 days" }));
-  expect(totalLabel("clicks")).toBe("Clicks");
+  expect(totalLabel("clicks")).toBe("Unique clicks");
   expect(cell("Gracie Test", "conversion")).toBe("Not enough clicks yet"); // 21 orders on 20 clicks is not a rate
   expect(cell("Maya Rivera", "totalClicks")).toBe("13");
   expect(total("clicks")).toBe("33");
