@@ -6,18 +6,18 @@
  * portals show the same words and never redo the math client side. What lives
  * here: the payload types and their shape checks, the shared labels and the
  * same honesty rules as Health (every link metric starts from zero at the
- * tracking start, exact counts, a conversion rate only from 20 clicks and
- * never above 100%). Pure: browser, Edge and Node safe.
+ * tracking start, exact counts, a conversion rate from the first click with
+ * no cap). Pure: browser, Edge and Node safe.
  */
 
-import { CONVERSION_MIN_CLICKS, formatCount, LINK_TRACKING_START_DAY } from "@/lib/affiliate-link-clicks";
+import { formatCount, LINK_TRACKING_START_DAY } from "@/lib/affiliate-link-clicks";
 
 /*
  * The zero-start rules live in lib/affiliate-link-clicks.ts (T39, same values
- * as IQON Health): the day link tracking restarted from zero, the 20-click
- * conversion rule and the exact count formatter. Re-exported for one source.
+ * as IQON Health): the day link tracking restarted from zero, the conversion
+ * read-outs and the exact count formatter. Re-exported for one source.
  */
-export { CONVERSION_MIN_CLICKS, CONVERSION_NOT_ENOUGH, formatCount, LINK_TRACKING_START_DAY, MEASURE_UNAVAILABLE } from "@/lib/affiliate-link-clicks";
+export { CONVERSION_DEFINITION, CONVERSION_NO_CLICKS, formatCount, LINK_TRACKING_START_DAY, MEASURE_UNAVAILABLE } from "@/lib/affiliate-link-clicks";
 /** "1 click" / "12 clicks": the unit agrees with the exact count. */
 export const clicksText = (n: number): string => `${formatCount(n)} ${n === 1 ? "click" : "clicks"}`;
 /** "1 order with code" / "3 orders with code": code orders are never presented as link conversions. */
@@ -25,13 +25,16 @@ export const ordersText = (n: number): string => `${formatCount(n)} ${n === 1 ? 
 /** "1 sign up" / "3 sign ups" (T42): new accounts created after arriving through the link, counted once each. */
 export const signupsText = (n: number): string => `${formatCount(n)} ${n === 1 ? "sign up" : "sign ups"}`;
 
-/** Orders per click as a percentage (0..100) only when it is a real rate: at least CONVERSION_MIN_CLICKS clicks and no more orders than clicks. */
+/**
+ * Orders with code per unique click as a percentage, from the first click with no cap (IQON Health's rule): it can pass
+ * 100 because orders with the code also come from people who typed it at checkout. Null only with no clicks.
+ */
 export function conversionRate(clicks: number, orders: number): number | null {
-  if (!(clicks >= CONVERSION_MIN_CLICKS) || !(orders >= 0) || orders > clicks) return null;
-  return Math.min(100, (orders / clicks) * 100);
+  if (!(clicks > 0) || !(orders >= 0)) return null;
+  return (orders / clicks) * 100;
 }
 
-/** "9.1%" for a rate, or null (the caller shows CONVERSION_NOT_ENOUGH). */
+/** "9.1%" (or "3,200.0%") for a rate, or null with no clicks (the caller shows CONVERSION_NO_CLICKS). */
 export function conversionText(clicks: number, orders: number): string | null {
   const rate = conversionRate(clicks, orders);
   return rate === null ? null : `${rate.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
@@ -52,7 +55,7 @@ export function formatDay(day: string, options: Intl.DateTimeFormatOptions = { m
 
 export const trackingStartedText = (startDay: string = LINK_TRACKING_START_DAY): string => `Tracking started ${formatDay(startDay)}`;
 
-/** One day of the trend as Health sends it: exact clicks, orders with code and the conversion (null below 20 clicks or when orders exceed clicks). */
+/** One day of the trend as Health sends it: exact clicks, orders with code and the conversion (null only on a day with no clicks). */
 export interface TrendPoint {
   day: string;
   clicks: number;
@@ -74,7 +77,7 @@ export interface TrendSeries {
   combined: TrendPoint[];
 }
 
-/** Whole-range totals for the chart's summary line: exact counts and the range's conversion (or null: not enough clicks). */
+/** Whole-range totals for the chart's summary line: exact counts and the range's conversion (or null: no clicks). */
 export function rangeSummary(points: readonly TrendPoint[]): { clicks: number; orders: number; conversion: string | null; signups: number | null } {
   let clicks = 0;
   let orders = 0;

@@ -1,7 +1,7 @@
 // Share-link click counting on IQON Daily (docs/affiliate-links.md): which landings are reported to IQON Health,
 // the one-hour repeat cookie, the visitor hash (T56 unique clicks), and the signed, fire-and-forget report itself. Synthetic codes; no network.
 import { createHash, createHmac } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import type { AffiliateCodeCheck } from "../../lib/affiliate-links";
 
@@ -22,7 +22,7 @@ vi.mock("../../lib/affiliates/rate-limit", () => ({
 }));
 const { captureAffiliateLink } = await import("../../lib/affiliate-links.server");
 const {
-  conversionLabel, conversionPercent, countLabel, formatCount, isCountableClick, isRepeatClick, LINK_CLICK_SEEN_COOKIE,
+  CONVERSION_DEFINITION, CONVERSION_NO_CLICKS, conversionLabel, conversionPercent, countLabel, formatCount, isCountableClick, isRepeatClick, LINK_CLICK_SEEN_COOKIE,
   LINK_TRACKING_START_DAY, LINK_TRACKING_START_LABEL, readCookie, signupRateLabel, signupRatePercent, sumCounts,
 } = await import("../../lib/affiliate-link-clicks");
 const {
@@ -120,17 +120,26 @@ describe("which landings count", () => {
     expect(response.status).toBe(302);
     expect(response.headers.get("location")).toBe(`${ORIGIN}/collections/all`);
   });
-  it("display helpers match IQON Health's rules (T39): tracking start copy, conversion floor 20 and cap 100%, exact counts, 1 click", () => {
+  it("display helpers match IQON Health's rules (T39, T56): tracking start copy, conversion from the first click with no cap, exact counts, 1 click", () => {
     expect(LINK_TRACKING_START_DAY).toBe("2026-12-16");
     expect(LINK_TRACKING_START_LABEL).toBe("Since Dec 16, 2026");
-    expect(conversionPercent(2, 64)).toBeNull(); // the live 3,200% shape
-    expect(conversionLabel(2, 64)).toBe("Not enough clicks yet");
-    expect(conversionPercent(19, 1)).toBeNull();
+    // T56: orders with the code also come from people who typed it at checkout, so the real rate can pass 100%.
+    expect(conversionPercent(2, 64)).toBe("3,200.0%");
+    expect(conversionLabel(2, 64)).toBe("3,200.0%");
+    expect(conversionLabel(20, 21)).toBe("105.0%");
+    expect(conversionPercent(19, 1)).toBe("5.3%");
     expect(conversionPercent(20, 2)).toBe("10.0%");
     expect(conversionPercent(20, 20)).toBe("100.0%");
-    expect(conversionPercent(20, 21)).toBeNull();
-    expect(conversionLabel(1, 0)).toBe("Not enough clicks yet");
+    // From the first click: clicks and no orders is a real 0.0%, no clicks says so in words.
+    expect(conversionLabel(1, 0)).toBe("0.0%");
+    expect(conversionLabel(1, 1)).toBe("100.0%");
+    expect(conversionPercent(0, 0)).toBeNull();
+    expect(conversionLabel(0, 0)).toBe("No clicks yet");
+    expect(conversionLabel(0, 3)).toBe("No clicks yet");
+    expect(CONVERSION_NO_CLICKS).toBe("No clicks yet");
     expect(conversionLabel(null, 1)).toBe("Not available");
+    expect(conversionLabel(5, null)).toBe("Not available");
+    expect(CONVERSION_DEFINITION).toBe("Conversion is orders divided by unique clicks.");
     expect(formatCount(1)).toBe("1");
     expect(formatCount(9999)).toBe("9,999");
     expect(countLabel(1, "click", "clicks")).toBe("click");
@@ -139,13 +148,15 @@ describe("which landings count", () => {
     expect(sumCounts([a, a], "all")).toBe(8);
     expect(sumCounts([a, null], "all")).toBeNull();
   });
-  it("sign up rate (T42) follows the conversion rule exactly: from 20 clicks, never above 100%, 'Not available' for a missing measure", () => {
+  it("sign up rate (T42) follows the conversion rule exactly (T56): from the first click, no cap, 'No clicks yet', 'Not available' for a missing measure", () => {
     expect(signupRatePercent).toBe(conversionPercent);
-    expect(signupRatePercent(19, 5)).toBeNull();
+    expect(signupRatePercent(19, 5)).toBe("26.3%");
     expect(signupRatePercent(20, 5)).toBe("25.0%");
     expect(signupRatePercent(20, 20)).toBe("100.0%");
-    expect(signupRatePercent(20, 21)).toBeNull();
-    expect(signupRateLabel(2, 64)).toBe("Not enough clicks yet");
+    expect(signupRateLabel(20, 21)).toBe("105.0%");
+    expect(signupRateLabel(2, 64)).toBe("3,200.0%");
+    expect(signupRateLabel(1, 0)).toBe("0.0%");
+    expect(signupRateLabel(0, 0)).toBe("No clicks yet");
     expect(signupRateLabel(null, 3)).toBe("Not available");
     expect(signupRateLabel(40, null)).toBe("Not available");
     expect(signupRateLabel(40, 1)).toBe("2.5%");
@@ -259,7 +270,7 @@ describe("repeat cookie only for an accepted click (T36, review T31 #5)", () => 
     } finally {
       vi.useRealTimers();
     }
-    // A prompt 202 counted:true is accepted; a 202 whose write failed on Health (counted:false), a bodiless 202 and a non-202 are not.
+    // A prompt 202 counted:true is accepted; a 202 counted:false (unknown or paused code, repeat, queued), a bodiless 202 and a non-202 are not.
     const answer = (status: number, body: string | null) => (async () => new Response(body, { status })) as never;
     expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: answer(202, JSON.stringify({ ok: true, counted: true })) })).toBe(true);
     expect(await reportLinkClickWithinBudget("GRACIE10", "r", { env, fetch: answer(202, JSON.stringify({ ok: true, counted: false })) })).toBe(false);
@@ -527,5 +538,136 @@ describe("unique clicks: the visitor hash Health dedupes on (T56, a person count
     expect(reported).toEqual([["GRACIE10", "r"]]);
     expect(seenOf(cookies)).toBeUndefined();
     expect(cookies.some((c) => c.startsWith("iqon_affiliate_code=GRACIE10;"))).toBe(true);
+  });
+});
+
+describe("click reports never fail silently (T56 review M3) and survive a Health rollback", () => {
+  const SECRET = "q".repeat(48);
+  const IP = "203.0.113.9";
+  const UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Instagram 312.0";
+  const VISITOR = visitorHash(SECRET, IP, UA);
+  const env = {
+    NODE_ENV: "production",
+    SHARED_AFFILIATE_HEALTH_ORIGIN: "https://www.iqonhealth.com",
+    SHARED_AFFILIATE_PORTAL_ORIGIN: "https://www.iqondaily.com",
+    SHARED_AFFILIATE_RELAY_SECRET: SECRET,
+  };
+  type Call = { url: string; init: RequestInit };
+  /** A fake Health that answers each POST in turn and records it. */
+  const health = (...answers: Array<{ status: number; body?: unknown } | Error>) => {
+    const calls: Call[] = [];
+    const fetcher = async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init! });
+      const next = answers[Math.min(calls.length, answers.length) - 1];
+      if (next instanceof Error) throw next;
+      return new Response(next.body === undefined ? null : JSON.stringify(next.body), { status: next.status });
+    };
+    return { calls, fetcher };
+  };
+  let warn: ReturnType<typeof vi.spyOn>;
+  let error: ReturnType<typeof vi.spyOn>;
+  const lines = () => [...warn.mock.calls, ...error.mock.calls].map((args) => args.map(String).join(" "));
+  const expectNothingSensitive = () => {
+    for (const line of lines()) {
+      for (const secretish of [SECRET, VISITOR, IP, UA, "mozilla", "iphone"]) expect(line.toLowerCase(), line).not.toContain(secretish.toLowerCase());
+    }
+  };
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    error = vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    expectNothingSensitive();
+    vi.restoreAllMocks();
+  });
+
+  it("relay not configured: one warning, no request, not counted (clicks and sign ups)", async () => {
+    const fetcher = vi.fn();
+    expect(await reportLinkClick("GRACIE10", "r", { env: { NODE_ENV: "production" }, visitor: VISITOR, fetch: fetcher })).toBe(false);
+    expect(fetcher).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toBe("[affiliate-link-clicks] relay not configured, click not reported");
+    expect(error).not.toHaveBeenCalled();
+    expect(await reportLinkSignup("GRACIE10", "gid://shopify/Customer/7003", null, { env: { NODE_ENV: "production" }, fetch: fetcher })).toBe(false);
+    expect(String(warn.mock.calls[1][0])).toBe("[affiliate-link-clicks] relay not configured, sign up not reported");
+  });
+
+  it("a non-202 answer logs one error with the path and status and is not counted", async () => {
+    const { calls, fetcher } = health({ status: 503, body: { error: "Click counting is not available" } });
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: VISITOR, fetch: fetcher })).toBe(false);
+    expect(calls).toHaveLength(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0][0])).toBe("[affiliate-link-clicks] /api/integrations/body/link-clicks answered 503, click GRACIE10 not counted");
+    expect(warn).not.toHaveBeenCalled();
+    for (const status of [401, 403, 413, 415]) {
+      error.mockClear();
+      expect(await reportLinkClick("GRACIE10", "r", { env, fetch: health({ status }).fetcher })).toBe(false);
+      expect(String(error.mock.calls[0][0])).toContain(`answered ${status}`);
+    }
+  });
+
+  it("a thrown fetch or a timeout logs one error with the error name and message, never the secret", async () => {
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: VISITOR, fetch: health(new TypeError("fetch failed: ECONNREFUSED")).fetcher })).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0][0])).toBe("[affiliate-link-clicks] /api/integrations/body/link-clicks failed (TypeError: fetch failed: ECONNREFUSED), click GRACIE10 not counted");
+    const timeout = new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    expect(await reportLinkClick("GRACIE10", "r", { env, fetch: health(timeout as unknown as Error).fetcher })).toBe(false);
+    expect(String(error.mock.calls[1][0])).toContain("failed (TimeoutError: The operation was aborted due to timeout)");
+    // An error message that somehow carried the secret or the visitor hash is cut before it is logged.
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: VISITOR, fetch: health(new Error(`bad ${SECRET} ${VISITOR}`)).fetcher })).toBe(false);
+    expect(String(error.mock.calls[2][0])).toContain("failed (Error: bad [redacted] [redacted])");
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("an older Health that refuses `visitor` (400) gets exactly one signed resend without it, which counts", async () => {
+    const { calls, fetcher } = health({ status: 400, body: { error: "Invalid click" } }, { status: 202, body: { ok: true, counted: true } });
+    expect(await reportLinkClick("GRACIE10", "query", { env, visitor: VISITOR, fetch: fetcher })).toBe(true);
+    expect(calls).toHaveLength(2);
+    expect(calls[0].init.body).toBe(`{"code":"GRACIE10","source":"query","visitor":"${VISITOR}"}`);
+    expect(calls[1].url).toBe("https://www.iqonhealth.com/api/integrations/body/link-clicks");
+    expect(calls[1].init.body).toBe('{"code":"GRACIE10","source":"query"}');
+    const h = new Headers(calls[1].init.headers);
+    expect(h.get("x-iqon-click-signature")).toBe(signClickRelay(SECRET, h.get("x-iqon-click-timestamp")!, String(calls[1].init.body)));
+    // Both attempts share the one 3 s timeout signal: the resend never stretches the report past it.
+    expect(calls[1].init.signal).toBe(calls[0].init.signal);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0][0])).toBe("[affiliate-link-clicks] /api/integrations/body/link-clicks refused the visitor field (400), resending GRACIE10 without it");
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("the resend is tried once only: a second 400 is logged as an error and not counted", async () => {
+    const { calls, fetcher } = health({ status: 400 }, { status: 400 }, { status: 202, body: { ok: true, counted: true } });
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: VISITOR, fetch: fetcher })).toBe(false);
+    expect(calls).toHaveLength(2);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0][0])).toContain("answered 400, click GRACIE10 not counted");
+  });
+
+  it("a 400 to a body without `visitor` is not resent, and sign up reports are never resent", async () => {
+    const click = health({ status: 400 }, { status: 202, body: { ok: true, counted: true } });
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: null, fetch: click.fetcher })).toBe(false);
+    expect(click.calls).toHaveLength(1);
+    expect(click.calls[0].init.body).toBe('{"code":"GRACIE10","source":"r"}');
+    const signup = health({ status: 400 }, { status: 202, body: { ok: true, counted: true } });
+    expect(await reportLinkSignup("GRACIE10", "gid://shopify/Customer/7003", "new@example.test", { env, fetch: signup.fetcher })).toBe(false);
+    expect(signup.calls).toHaveLength(1);
+    expect(warn).not.toHaveBeenCalled();
+    expect(error.mock.calls.map((c) => String(c[0]))).toEqual([
+      "[affiliate-link-clicks] /api/integrations/body/link-clicks answered 400, click GRACIE10 not counted",
+      "[affiliate-link-clicks] /api/integrations/body/link-signups answered 400, sign up GRACIE10 not counted",
+    ]);
+  });
+
+  it("expected 202 answers log nothing: counted, repeat within the hour, unknown or paused code, queued for Health to finish", async () => {
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: VISITOR, fetch: health({ status: 202, body: { ok: true, counted: true } }).fetcher })).toBe(true);
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: VISITOR, fetch: health({ status: 202, body: { ok: true, counted: false, repeat: true } }).fetcher })).toBe(false);
+    expect(await reportLinkClick("NOPE10", "r", { env, visitor: VISITOR, fetch: health({ status: 202, body: { ok: true, counted: false } }).fetcher })).toBe(false);
+    expect(await reportLinkClick("GRACIE10", "r", { env, visitor: VISITOR, fetch: health({ status: 202, body: { ok: true, counted: false, queued: true } }).fetcher })).toBe(false);
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    // A 202 without a readable answer is not expected: one error line.
+    expect(await reportLinkClick("GRACIE10", "r", { env, fetch: health({ status: 202 }).fetcher })).toBe(false);
+    expect(String(error.mock.calls[0][0])).toBe("[affiliate-link-clicks] /api/integrations/body/link-clicks answered 202 without a readable answer, click GRACIE10 not counted");
   });
 });

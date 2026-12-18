@@ -23,6 +23,7 @@ import { PeriodStat, PeriodSwitcher } from "@/components/affiliates/shared/LinkC
 import { ClickTrendChart, LinkSelector, type LinkChoice } from "@/components/affiliates/shared/ClickTrendChart";
 import { MomTiles } from "@/components/affiliates/shared/MomTiles";
 import {
+  CONVERSION_DEFINITION,
   conversionLabel,
   conversionPercent,
   DEFAULT_LINK_PERIOD,
@@ -90,7 +91,7 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
   const clicks = entry.clicks ? entry.clicks[period] : null;
   const orders = entry.orders ? entry.orders[period] : null;
   const signups = entry.signups?.[period] ?? null;
-  // The same read-out every link view shows (IQON Health rule): a percentage only from 20 clicks and never above 100%.
+  // The same read-out every link view shows (IQON Health rule): orders divided by unique clicks from the first click, no cap.
   const conversion = clicks === null || orders === null ? null : conversionPercent(clicks, orders);
   const signupRate = clicks === null || signups === null ? null : signupRatePercent(clicks, signups);
   return (
@@ -136,14 +137,14 @@ function LinkStats({ link, entry, testId, period }: { link: keyof typeof LINK_LA
           {clicks === null || orders === null
             ? "Conversion is not available right now."
             : conversion === null
-              ? `${conversionLabel(clicks, orders)} for a conversion rate.`
+              ? `Conversion: ${conversionLabel(clicks, orders)}`
               : `Conversion ${conversion}`}
         </p>
         <p className="mt-1 text-xs leading-4 text-[#64717a]" data-measure="signup-rate">
           {clicks === null || signups === null
             ? "Sign up rate is not available right now."
             : signupRate === null
-              ? `${signupRateLabel(clicks, signups)} for a sign up rate.`
+              ? `Sign up rate: ${signupRateLabel(clicks, signups)}`
               : `Sign up rate ${signupRate}`}
         </p>
       </div>
@@ -219,7 +220,7 @@ export function LinkClicksCard() {
             </p>
           ) : null}
           <p className="mt-4 text-xs leading-4 text-[#64717a]" data-testid="link-clicks-note">
-            {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. A person counts once per hour per link, also from a private tab or an in-app browser; link previews are not counted. Sign ups are new accounts created after arriving through that link, counted once each. Orders are orders placed with that link&apos;s code since then. Conversion and sign up rate show from 20 clicks.
+            {LINK_TRACKING_START_LABEL}, when link tracking started: all time means since then. Days are {data.timeZone === "America/New_York" ? "New York time" : data.timeZone}. A person counts once per hour per link, also from a private tab or an in-app browser; link previews are not counted. Sign ups are new accounts created after arriving through that link, counted once each. Orders are orders placed with that link&apos;s code since then. {CONVERSION_DEFINITION}
           </p>
           {data.trend !== undefined ? (
             <div className="mt-8 border-t border-[#20282c]/10 pt-6" data-testid="link-clicks-trend">

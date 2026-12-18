@@ -14,8 +14,8 @@
  * container so it reads at 390px.
  * Honest by construction (owner, 2026-12-16): the series never reaches before
  * link tracking began (Dec 16, 2026), counts are exact ("1 click"), orders
- * are "orders with code", a day has a conversion point only from 20 clicks
- * and never above 100%, a ledger that did not answer hides the Conversion tab
+ * are "orders with code", every day with a click has a conversion point
+ * (orders divided by unique clicks, no cap), a ledger that did not answer hides the Conversion tab
  * instead of drawing zeros, and the change line only compares against days
  * that were fully tracked.
  */
@@ -24,8 +24,8 @@ import { LINK_LABELS } from "@/lib/affiliate-link-clicks";
 import {
   changeText,
   clicksText,
-  CONVERSION_MIN_CLICKS,
-  CONVERSION_NOT_ENOUGH,
+  CONVERSION_DEFINITION,
+  CONVERSION_NO_CLICKS,
   DEFAULT_TREND_RANGE,
   formatDay,
   ordersText,
@@ -217,14 +217,14 @@ const pct = (n: number) => `${n.toLocaleString("en-US", { minimumFractionDigits:
 const plural = (n: number, word: string) => `${n.toLocaleString("en-US")} ${word}${n === 1 ? "" : "s"}`;
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
-/** "Fri, Dec 18: 24 clicks, 2 orders with code, conversion 8.3%" (or "conversion: Not enough clicks yet"). Counts exact. */
+/** "Fri, Dec 18: 24 clicks, 2 orders with code, conversion 8.3%" (or "conversion: No clicks yet"). Counts exact. */
 export function readoutText(p: TrendPoint, ordersAvailable: boolean, signupsAvailable = true): string {
   const day = formatDay(p.day, { weekday: "short", month: "short", day: "numeric" });
   // Sign ups (T42) ride along as a count when the payload carries them; the drawing is unchanged.
   // When the sign up table did not answer the count is left out: never a fake 0 (the cards say "Not available").
   const signups = p.signups === undefined || !signupsAvailable ? "" : `, ${signupsText(p.signups)}`;
   if (!ordersAvailable) return `${day}: ${clicksText(p.clicks)}${signups}`;
-  const conversion = p.conversion === null ? `conversion: ${CONVERSION_NOT_ENOUGH}` : `conversion ${pct(p.conversion)}`;
+  const conversion = p.conversion === null ? `conversion: ${CONVERSION_NO_CLICKS}` : `conversion ${pct(p.conversion)}`;
   return `${day}: ${clicksText(p.clicks)}${signups}, ${ordersText(p.orders)}, ${conversion}`;
 }
 
@@ -233,7 +233,7 @@ export function summaryText(series: readonly TrendPoint[], rangeLabel: string, o
   const totals = rangeSummary(series);
   const signups = totals.signups === null || !signupsAvailable ? "" : `, ${signupsText(totals.signups)}`;
   if (!ordersAvailable) return `Last ${rangeLabel}: ${clicksText(totals.clicks)}${signups}.`;
-  const conversion = totals.conversion === null ? `conversion: ${CONVERSION_NOT_ENOUGH}` : `conversion ${totals.conversion}`;
+  const conversion = totals.conversion === null ? `conversion: ${CONVERSION_NO_CLICKS}` : `conversion ${totals.conversion}`;
   return `Last ${rangeLabel}: ${clicksText(totals.clicks)}${signups}, ${ordersText(totals.orders)}, ${conversion}.`;
 }
 
@@ -243,7 +243,7 @@ export function summaryText(series: readonly TrendPoint[], rangeLabel: string, o
  * (`previous` has the full length). Clicks compare as a percent ("Up 12.0% vs
  * the 30 days before, 128 clicks"); the conversion compares in points of the
  * one-decimal rates shown ("Down 0.6 pts vs the 30 days before, 2.7%"). A
- * previous range without clicks or without a rate says so in words; null when
+ * previous range without clicks says so in words; null when
  * there is no full earlier range in the payload yet.
  */
 export function headlineDelta(metric: TrendMetric, series: readonly TrendPoint[], previous: readonly TrendPoint[], rangeLabel: string): string | null {
@@ -256,8 +256,10 @@ export function headlineDelta(metric: TrendMetric, series: readonly TrendPoint[]
     return `${changeText(change)} vs the ${rangeLabel} before, ${clicksText(prev.clicks)}`;
   }
   if (cur.conversion === null) return null;
-  if (prev.conversion === null) return `${CONVERSION_NOT_ENOUGH} in the ${rangeLabel} before`;
-  const points = round1(parseFloat(cur.conversion) - parseFloat(prev.conversion));
+  if (prev.conversion === null) return `No clicks in the ${rangeLabel} before`;
+  // Rates can pass 100% with a thousands separator ("3,200.0%"), so the comma goes before parsing.
+  const rate = (text: string) => parseFloat(text.replace(/,/g, ""));
+  const points = round1(rate(cur.conversion) - rate(prev.conversion));
   return `${changeText(points, "points")} vs the ${rangeLabel} before, ${prev.conversion}`;
 }
 
@@ -344,7 +346,7 @@ export function ClickTrendChart({
   const baseY = PAD.top + plotH;
   const x = (i: number) => (n > 1 ? padLeft + (plotW * i) / (n - 1) : padLeft + plotW / 2);
 
-  // One curve per run of days with a value (clicks always, conversion only from 20 clicks); a lone day is a dot.
+  // One curve per run of days with a value (clicks always, conversion on every day with a click); a lone day is a dot.
   const runs: { x: number; y: number }[][] = [];
   const dots: { cx: number; cy: number }[] = [];
   let run: { x: number; y: number }[] = [];
@@ -367,9 +369,10 @@ export function ClickTrendChart({
   const summary = summaryText(series, label, showLine, showSignups);
   const empty = n === 0 || totalClicks === 0;
   const drawn = runs.length > 0 || dots.length > 0;
-  const emptyText = empty ? "First clicks will show here" : !drawn ? `Conversion shows from ${CONVERSION_MIN_CLICKS} clicks in a day` : null;
+  // Conversion exists for every day with a click (IQON Health), so an empty Conversion plot means no clicks in the range.
+  const emptyText = empty ? (metric === "conversion" ? "No clicks in this range yet" : "First clicks will show here") : !drawn ? "No clicks in this range yet" : null;
   const delta = trend && n > 0 ? headlineDelta(metric, series, previous, label) : null;
-  const headline = metric === "clicks" ? totalClicks.toLocaleString("en-US") : (totals.conversion ?? CONVERSION_NOT_ENOUGH);
+  const headline = metric === "clicks" ? totalClicks.toLocaleString("en-US") : (totals.conversion ?? CONVERSION_NO_CLICKS);
   const headlineIsSentence = !/\d/.test(headline);
 
   function nearestIndex(e: React.PointerEvent<SVGSVGElement>) {
@@ -561,7 +564,7 @@ export function ClickTrendChart({
                   <p className="tabular-nums text-[#20282c]">{clicksText(active.clicks)}</p>
                   {showLine ? <p className="tabular-nums text-[#64717a]">{ordersText(active.orders)}</p> : null}
                   {showLine ? (
-                    <p className="tabular-nums text-[#64717a]">{active.conversion === null ? `Conversion: ${CONVERSION_NOT_ENOUGH}` : `Conversion ${pct(active.conversion)}`}</p>
+                    <p className="tabular-nums text-[#64717a]">{active.conversion === null ? `Conversion: ${CONVERSION_NO_CLICKS}` : `Conversion ${pct(active.conversion)}`}</p>
                   ) : null}
                 </div>
               </div>
@@ -571,7 +574,7 @@ export function ClickTrendChart({
             <p className="mt-3 text-xs leading-5 text-[#64717a]">Orders are not available right now, so conversion is not drawn.</p>
           ) : metric === "conversion" ? (
             <p className="mt-3 text-xs leading-5 text-[#64717a]">
-              Conversion is drawn for days with at least {CONVERSION_MIN_CLICKS} clicks and no more orders than clicks. Orders with code include codes typed at checkout.
+              {CONVERSION_DEFINITION} Orders with code include codes typed at checkout, so it can pass 100%.
             </p>
           ) : null}
           {n === 0 ? (

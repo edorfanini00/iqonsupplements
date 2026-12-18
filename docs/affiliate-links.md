@@ -78,9 +78,14 @@ The landing waits at most 600 ms for Health's answer (`LINK_CLICK_WRITE_BUDGET_M
 write 1.5 s, but a shopper landing here must not hang on a slow Health): `lib/affiliate-link-clicks.server.ts`
 (`reportLinkClickWithinBudget`) resolves false at the budget (fail open: the shopper is redirected with the code cookie and
 without the repeat cookie), hands the in-flight POST to `after()` so it finishes after the response (3 second timeout) and
-still counts on Health, and swallows every error.
-Only a `202` with `counted:true` is an accepted click; `counted:false` (Health's write failed, the code is not yet a
-confirmed affiliate code, or `repeat:true`: the same person within the hour) sets no repeat cookie. It POSTs
+still counts on Health, and swallows every error. Never silently (T56): a report that is not counted and is not an expected
+`202` logs one line, a `console.warn` when the relay is not configured ("[affiliate-link-clicks] relay not configured,
+click not reported") and a `console.error` with the path and status or the error name for anything else ("[affiliate-link-clicks]
+/api/integrations/body/link-clicks answered 503, click GRACIE10 not counted"); the code may appear, never the secret, the
+visitor hash, an IP or a user agent. Sign up reports log the same way.
+Only a `202` with `counted:true` is an accepted click; `counted:false` (the code is not a confirmed affiliate code or is
+paused, `repeat:true`: the same person within the hour, or `queued:true`: Health finishes the write itself) sets no
+repeat cookie and logs nothing. It POSTs
 `{"code","source","visitor"}` to Health
 `/api/integrations/body/link-clicks` using the existing relay identity (`x-iqon-portal`, `Origin`, shared secret; the same
 `SHARED_AFFILIATE_*` variables as the affiliate relay) plus `x-iqon-click-timestamp` and `x-iqon-click-signature`
@@ -96,7 +101,9 @@ whitespace collapsed, lowercased, at most 512 characters) and sends only that 64
 body. Health keys it again with the store and code, keeps only that key for one hour
 (`affiliate_link_click_keys`) and answers `counted:false, repeat:true` for a repeat. Without the relay secret no visitor
 is sent and only the cookie applies. Deploy order: IQON Health first (it rejects unknown body fields), then this
-storefront.
+storefront. Rollback safety: an IQON Health build older than unique clicks answers `400` "Invalid click" to a body with
+`visitor`; the click report then logs a warning and resends once, at once, as `{"code","source"}` (signed again, inside
+the same 3 second timeout), so a Health rollback loses the per-person rule, never the click.
 
 Privacy: no raw IP address, user agent or cookie leaves this storefront or is stored; only the one-hour keyed hash
 above. The user agent is otherwise only read in memory to skip bots. Health stores one counter per affiliate, New York
@@ -136,10 +143,13 @@ one conversion line), read through the relayed `GET /api/affiliates/link-clicks`
 "Not available". Link tracking started from zero on Dec 16, 2026 (New York; `LINK_TRACKING_START_DAY` in
 `lib/affiliate-link-clicks.ts`, the same constant as IQON Health's `LINK_TRACKING_START`): IQON Health counts only clicks
 and code orders on or after it, "All time" means since then and the copy says "Since Dec 16, 2026". Orders are "Orders with
-your code" (orders carry no share link attribution). Conversion (`conversionLabel`) shows only from 20 clicks and never
-above 100%, otherwise "Not enough clicks yet"; counts are exact (`formatCount`) and a count of 1 reads "Click". Sign ups
+your code" (orders carry no share link attribution). Conversion (`conversionLabel`, T56, the same rule as IQON Health) is
+orders divided by unique clicks, shown from the first click with one decimal and no cap: it can pass 100% because orders
+with the code also come from people who typed it at checkout without clicking ("3,200.0%" for 2 clicks and 64 orders,
+"0.0%" for clicks and no orders, "No clicks yet" with no clicks, "Not available" when either count could not be read). The
+cards say "Conversion is orders divided by unique clicks." (`CONVERSION_DEFINITION`); counts are exact (`formatCount`) and a count of 1 reads "Click". Sign ups
 (T42) sit between clicks and orders on every card and in the summary ("Sign up" for 1), with a "Sign up rate" line under
-the conversion that follows the same 20-click rule (`signupRateLabel`); an older Health or a failed read says "Not available",
+the conversion that follows exactly the same rule (`signupRateLabel`); an older Health or a failed read says "Not available",
 never 0. The admin roster's Clicks column shows the all-time total only, linked to that affiliate's row in the
 admin Link clicks view (`/affiliates/admin/link-clicks`, sidebar item next to Affiliates; steer 3): totals for the period,
 the same switcher, search, a sortable table from 1024px (compact cards on phones) with Peptides clicks, Supplements &
@@ -159,8 +169,9 @@ Trends and month over month (T37, Dec 16): IQON Health computes both (its `lib/a
 the same two payloads as top-level `trend` and `mom` fields, preformatted, so this portal never redoes the math.
 `lib/affiliate-link-trends.ts` holds the types, the shape checks (a malformed field reads as not available, an absent one
 means an older Health and the blocks are not shown) and the same honesty rules: every link metric starts from zero on
-Dec 16, 2026 (New York, the T39 reset; `LINK_TRACKING_START_DAY` in `lib/affiliate-link-clicks.ts`), counts are exact ("1 click", "2 orders with code"), a conversion rate is shown only from 20 clicks,
-never when orders exceed clicks and never above 100% ("Not enough clicks yet" otherwise), and until last month lies entirely
+Dec 16, 2026 (New York, the T39 reset; `LINK_TRACKING_START_DAY` in `lib/affiliate-link-clicks.ts`), counts are exact ("1 click", "2 orders with code"), a conversion rate is shown for every day and range with at least one
+click, with no cap ("No clicks yet" otherwise; the chart's Conversion tab says "No clicks in this range yet" when nothing
+is drawn), and until last month lies entirely
 after the tracking start every month over month tile says "Tracking started Dec 16, 2026" (no percentage before a full
 prior period exists; a previous period of 0 reads "None in the same days last month"). `components/affiliates/shared/ClickTrendChart.tsx`
 (plain SVG, redesigned on the owner's steer of Dec 16 2026, T41: the headline total for the range with its change against the same number of days before, only when they were all tracked, a smooth monotone area in the brand ink with a soft gradient, Clicks / Conversion tabs instead of a second axis, three faint gridlines, start / middle / end dates, a crosshair with a floating card on hover, tap or arrow keys, a reveal that prefers-reduced-motion turns off, "First clicks will show here" on a flat baseline when the range is empty; 7 / 30 / 90 days, "Both links" / "Peptides" /
@@ -170,7 +181,7 @@ prior period exists; a previous period of 0 reads "None in the same days last mo
 sends `points`, "Down 0.6 pts from 2.7%", T41; one footnote beneath, "Refunds can lower past months.") sit below the link cards
 in `LinkClicksCard.tsx` ("Daily clicks", "Month over month"). In the month tracking began Health's caption reads "Since
 Dec 16, no full month yet to compare"; "Not available" in the conversion slot is set in the muted style like a null counter;
-in the admin roster "Not enough clicks yet" is set in the sentence style so it stays on one line in the phone card; the
+in the admin roster "No clicks yet" is set in the sentence style so it stays on one line in the phone card; the
 chart's range and link pills draw their focus ring inside the button so the scrolling pill never clips it (all T41). The admin Link clicks view draws every affiliate combined in its totals section, has a second
 table view "Month over month" (six columns since T42, sorted by the change, affiliates with nothing to compare last) and opens a row
 into that affiliate's own chart and tiles through the same relayed path with `?view=trend&affiliate=<id>` (Health enforces
@@ -189,20 +200,21 @@ Without them every link lands normally and stores nothing. No database migration
 ## Rollback
 
 Revert the commit. There is no schema change on this storefront (the click counter migration lives in IQON Health and must
-stay deployed there before this storefront reports; if Health is older, reports get a 404 and are silently dropped). Existing cookies expire within 30 days and are ignored once the code paths are gone.
+stay deployed there before this storefront reports; if Health is older, reports get a 404, are not counted and each logs one error line). Existing cookies expire within 30 days and are ignored once the code paths are gone.
 
 ## Tests
 
 - `tests/ui/affiliate-links.test.ts`: capture rules, cookie attributes, open redirects, proxy `?code=`, read-only lookup (vitest, CI).
 - `tests/ui/affiliate-link-clicks.test.ts`: which landings are reported, repeat cookie, bots/HEAD/prefetch, the signed
-  report (headers, HMAC, no visitor data, timeout, never throws), the signed sign up report (T42: hashed body, never the
+  report (headers, HMAC, no visitor data, timeout, never throws, never silent: one log line per failed report, the one
+  resend without `visitor` after a 400), the signed sign up report (T42: hashed body, never the
   gid or email, 202 counted only, budget), the sign up rate rule, relayed read (vitest, CI).
 - `tests/ui/affiliate-link-clicks-ui.test.ts`: dashboard "Your links" card (period switcher, summary, per-link clicks / sign ups / orders / conversion / sign up rate, unavailable states, older-Health payloads), roster Clicks column and the admin Link clicks view (sign ups and sign up rate columns, totals, sort).
 - `tests/customer-account/link-signup.test.ts`: T42 sign-in hook against the fake provider and a real session store: a
   customer created during the login with the link cookie is reported once (hash + HMAC body, signed), an existing customer
   or a sign-in without the cookie never is, and a Health outage, refusal or failed read leaves the sign-in untouched
   (`scripts/account-test-db.sh node --import tsx --test tests/customer-account/link-signup.test.ts`, CI customer-account step).
-- `tests/ui/affiliate-link-trends-ui.test.ts`: T37 helpers and shape checks (exact counts, the 20-click conversion rule, "Tracking started"), the
+- `tests/ui/affiliate-link-trends-ui.test.ts`: T37 helpers and shape checks (exact counts, conversion from the first click with no cap, "Tracking started"), the
   trend chart, the month over month tiles, both blocks on the dashboard card and the admin view (combined chart and tiles, the
   "Month over month" table view and sort, the open row's relayed `?view=trend&affiliate=` fetch, older-Health payloads).
 - `tests/cart-routes.test.mjs`: pre-apply through the existing path, once, identical to typing; customer override; bundle parity;
